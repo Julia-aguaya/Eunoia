@@ -8,8 +8,8 @@ from scheduling.use_cases import rollover_monthly_access_statuses
 
 class Command(BaseCommand):
     help = (
-        'Restore active login and bookable monthly access for every student, '
-        'including students manually suspended in the prior month.'
+        'Create active monthly access for globally active students while preserving '
+        'explicit target-month access decisions.'
     )
 
     def add_arguments(self, parser):
@@ -34,8 +34,8 @@ class Command(BaseCommand):
             f'month={result.month:%Y-%m}; '
             f'students evaluated={result.evaluated_count}; '
             f'accesses created={result.created_count}; '
-            f'existing accesses restored={result.skipped_existing_count}; '
-            'students skipped due to global deactivation=0; '
+            f'existing accesses={result.skipped_existing_count}; '
+            f'students skipped due to global deactivation={result.skipped_inactive_count}; '
             f'errors/failures={len(result.failures)}.'
         )
         if result.failures:

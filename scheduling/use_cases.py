@@ -684,6 +684,7 @@ def rollover_monthly_access_statuses(*, month):
     previous_month = add_months(target_month, -1)
     created_count = 0
     skipped_existing_count = 0
+    skipped_inactive_count = 0
     failures = []
     student_ids = list(User.objects.filter(role=UserRole.STUDENT).values_list('pk', flat=True))
 
@@ -691,33 +692,33 @@ def rollover_monthly_access_statuses(*, month):
         try:
             with transaction.atomic():
                 student = User.objects.select_for_update().get(pk=student_id)
+                if not student.is_active:
+                    skipped_inactive_count += 1
+                    continue
+
                 access = (
                     MonthlyAccessStatus.objects.select_for_update()
                     .filter(student=student, month=target_month)
                     .first()
                 )
-                if access is None:
-                    try:
-                        with transaction.atomic():
-                            access = MonthlyAccessStatus.objects.create(student=student, month=target_month)
-                    except IntegrityError:
-                        access = MonthlyAccessStatus.objects.select_for_update().get(
+                if access is not None:
+                    skipped_existing_count += 1
+                    continue
+
+                try:
+                    with transaction.atomic():
+                        MonthlyAccessStatus.objects.create(
                             student=student,
                             month=target_month,
+                            status=MonthlyAccessStatusType.ACTIVE,
+                            booking_enabled=True,
                         )
-                        skipped_existing_count += 1
-                    else:
-                        created_count += 1
-                else:
+                except IntegrityError:
+                    # A staff action won the race; never overwrite its explicit target-month decision.
                     skipped_existing_count += 1
-
-                _set_student_auth_active(student=student, is_active=True)
-                access.activate_by_payment()
-                if not access.grants_operational_booking_access():
-                    # Legacy rows can claim active status while booking is disabled.
-                    access.booking_enabled = True
-                    access.deactivated_at = None
-                    access.save(update_fields=['booking_enabled', 'deactivated_at', 'updated_at'])
+                    continue
+                else:
+                    created_count += 1
 
                 existing_target_section_ids = set(
                     StudentMonthlyPlan.objects.select_for_update().filter(
@@ -770,7 +771,7 @@ def rollover_monthly_access_statuses(*, month):
         evaluated_count=len(student_ids),
         created_count=created_count,
         skipped_existing_count=skipped_existing_count,
-        skipped_inactive_count=0,
+        skipped_inactive_count=skipped_inactive_count,
         failures=tuple(failures),
     )
 

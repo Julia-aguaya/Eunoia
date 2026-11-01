@@ -244,7 +244,7 @@ class RolloverMonthlyAccessStatusesCommandTests(TestCase):
         )
         self.plan.assign_weekly_slots([self.slot])
 
-    def test_command_restores_august_access_into_september_and_copies_missing_plan_slots(self):
+    def test_command_carries_active_august_access_into_september_and_copies_missing_plan_slots(self):
         out = StringIO()
 
         call_command('rollover_monthly_access_statuses', '--month', '2026-09', stdout=out)
@@ -260,12 +260,12 @@ class RolloverMonthlyAccessStatusesCommandTests(TestCase):
         )
         self.assertIn(
             'month=2026-09; students evaluated=1; accesses created=1; '
-            'existing accesses restored=0; students skipped due to global deactivation=0; errors/failures=0',
+            'existing accesses=0; students skipped due to global deactivation=0; errors/failures=0',
             out.getvalue(),
         )
         self.assertIn(
             'month=2026-09; students evaluated=1; accesses created=0; '
-            'existing accesses restored=1; students skipped due to global deactivation=0; errors/failures=0',
+            'existing accesses=1; students skipped due to global deactivation=0; errors/failures=0',
             out.getvalue(),
         )
 
@@ -281,16 +281,17 @@ class RolloverMonthlyAccessStatusesCommandTests(TestCase):
         self.assertEqual(access.status, MonthlyAccessStatusType.ACTIVE)
         self.assertTrue(access.booking_enabled)
 
-    def test_command_rollover_reactivates_globally_deactivated_student(self):
+    def test_command_rollover_preserves_globally_deactivated_student(self):
         self.student.is_active = False
         self.student.save(update_fields=['is_active', 'updated_at'])
 
         call_command('rollover_monthly_access_statuses', '--month', '2026-09')
 
         self.student.refresh_from_db()
-        self.assertTrue(self.student.is_active)
+        self.assertFalse(self.student.is_active)
+        self.assertFalse(MonthlyAccessStatus.objects.filter(student=self.student, month=date(2026, 9, 1)).exists())
 
-    def test_command_is_idempotent_and_restores_manually_suspended_target_access(self):
+    def test_command_is_idempotent_and_preserves_manually_suspended_target_access(self):
         target_access = MonthlyAccessStatus.objects.create(
             student=self.student,
             month=date(2026, 9, 1),
@@ -304,9 +305,9 @@ class RolloverMonthlyAccessStatusesCommandTests(TestCase):
 
         target_access.refresh_from_db()
         self.assertEqual(MonthlyAccessStatus.objects.filter(student=self.student, month=date(2026, 9, 1)).count(), 1)
-        self.assertEqual(target_access.status, MonthlyAccessStatusType.ACTIVE)
-        self.assertTrue(target_access.booking_enabled)
-        self.assertIn('accesses created=0; existing accesses restored=1', out.getvalue())
+        self.assertEqual(target_access.status, MonthlyAccessStatusType.SUSPENDED)
+        self.assertFalse(target_access.booking_enabled)
+        self.assertIn('accesses created=0; existing accesses=1', out.getvalue())
 
     def test_command_reenables_next_month_after_monthly_nonpayment_and_generates_booking(self):
         august_access = self.student.get_monthly_access_for(date(2026, 8, 1))
@@ -318,22 +319,22 @@ class RolloverMonthlyAccessStatusesCommandTests(TestCase):
         session = ClassSession.objects.get(date=date(2026, 9, 1), start_time=time(9, 0))
         self.assertTrue(Booking.objects.filter(session=session, student=self.student, status=BookingStatus.BOOKED).exists())
 
-    def test_command_restores_globally_deactivated_student(self):
+    def test_command_skips_globally_deactivated_student(self):
         deactivate_student_globally(student=self.student)
         out = StringIO()
 
         call_command('rollover_monthly_access_statuses', '--month', '2026-09', stdout=out)
 
         self.student.refresh_from_db()
-        self.assertTrue(self.student.is_active)
-        self.assertTrue(MonthlyAccessStatus.objects.filter(student=self.student, month=date(2026, 9, 1)).exists())
+        self.assertFalse(self.student.is_active)
+        self.assertFalse(MonthlyAccessStatus.objects.filter(student=self.student, month=date(2026, 9, 1)).exists())
         self.assertIn(
-            'students evaluated=1; accesses created=1; existing accesses restored=0; '
-            'students skipped due to global deactivation=0; errors/failures=0',
+            'students evaluated=1; accesses created=0; existing accesses=0; '
+            'students skipped due to global deactivation=1; errors/failures=0',
             out.getvalue(),
         )
 
-    def test_command_reactivates_monthly_suspended_student(self):
+    def test_command_preserves_monthly_suspended_student(self):
         suspend_student_monthly_access(
             student=self.student, month=date(2026, 8, 1), synchronize_global_auth=True,
         )
@@ -341,8 +342,8 @@ class RolloverMonthlyAccessStatusesCommandTests(TestCase):
         call_command('rollover_monthly_access_statuses', '--month', '2026-09')
 
         self.student.refresh_from_db()
-        self.assertTrue(self.student.is_active)
-        self.assertTrue(MonthlyAccessStatus.objects.filter(student=self.student, month=date(2026, 9, 1)).exists())
+        self.assertFalse(self.student.is_active)
+        self.assertFalse(MonthlyAccessStatus.objects.filter(student=self.student, month=date(2026, 9, 1)).exists())
 
     def test_command_reports_individual_partial_failures_and_exits_nonzero(self):
         failing_student = User.objects.create_user(
@@ -371,7 +372,7 @@ class RolloverMonthlyAccessStatusesCommandTests(TestCase):
             err.getvalue(),
         )
         self.assertIn(
-            'month=2026-09; students evaluated=2; accesses created=1; existing accesses restored=0; '
+            'month=2026-09; students evaluated=2; accesses created=1; existing accesses=0; '
             'students skipped due to global deactivation=0; errors/failures=1. Rollover completed with failures.',
             err.getvalue(),
         )

@@ -113,7 +113,7 @@ Flujo pragmatico para una entrega minima:
 
 ## Rollover mensual de acceso
 
-El primer dia de cada mes, ejecuta el rollover para restaurar login, acceso `active` y reservas habilitadas para todas las alumnas, incluso si quedaron suspendidas o desactivadas manualmente durante el mes anterior. El comando es idempotente: reactiva el acceso existente del mes objetivo y copia solo los planes activos que falten desde el mes inmediatamente anterior, con sus slots en el mismo orden. No modifica planes objetivo existentes, no duplica datos y no restablece reservas canceladas.
+El primer dia de cada mes, ejecuta el rollover para crear acceso `active` y reservas habilitadas para las alumnas que siguen activas globalmente. Una desactivacion manual se conserva: el comando no reactiva alumnas con el login desactivado ni modifica un estado de acceso que el staff haya definido para el mes objetivo. El comando es idempotente y copia solo los planes activos que falten desde el mes inmediatamente anterior, con sus slots en el mismo orden. No modifica planes objetivo existentes, no duplica datos y no restablece reservas canceladas.
 
 ```bash
 .venv\Scripts\python.exe manage.py rollover_monthly_access_statuses --month 2026-09
@@ -125,7 +125,7 @@ Cron recomendado para el dia 1 (ajusta el path del proyecto y el virtualenv; no 
 0 5 1 * * cd /path/to/Eunoia && /path/to/Eunoia/.venv/bin/python manage.py rollover_monthly_access_statuses --month "$(date +\%Y-\%m)"
 ```
 
-El staff puede suspender o desactivar manualmente durante el mes actual mediante sus flujos habituales, incluidos portal, admin e importacion CSV. Esas acciones siguen afectando login, planes y reservas segun corresponda, pero el rollover siguiente restaura login y acceso mensual; no revive reservas que fueron canceladas.
+El staff puede suspender o desactivar manualmente durante el mes actual mediante sus flujos habituales, incluidos portal, admin e importacion CSV. Esas acciones siguen afectando login, planes y reservas segun corresponda; el rollover siguiente no las revierte ni revive reservas canceladas.
 
 ## Handoff operativo rapido
 

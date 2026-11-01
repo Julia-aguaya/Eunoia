@@ -457,7 +457,7 @@ class SchedulingUseCaseTests(TestCase):
 
         set_auth_active.assert_not_called()
 
-    def test_monthly_rollover_overrides_manual_suspension_and_restores_prior_plan(self):
+    def test_monthly_rollover_preserves_manual_suspension_and_does_not_copy_prior_plan(self):
         august = date(2026, 8, 1)
         september = date(2026, 9, 1)
         access = MonthlyAccessStatus.objects.create(
@@ -482,17 +482,15 @@ class SchedulingUseCaseTests(TestCase):
         result = rollover_monthly_access_statuses(month=september)
 
         self.student.refresh_from_db()
-        restored_access = self.student.get_monthly_access_for(september)
-        restored_plan = StudentMonthlyPlan.objects.get(student=self.student, month=september, section=self.section)
         access.refresh_from_db()
         plan.refresh_from_db()
         self.assertFalse(access.booking_enabled)
         self.assertTrue(plan.is_active)
-        self.assertTrue(self.student.is_active)
-        self.assertEqual(result.created_count, 1)
-        self.assertEqual(restored_access.status, MonthlyAccessStatusType.ACTIVE)
-        self.assertTrue(restored_access.booking_enabled)
-        self.assertEqual(restored_plan.get_weekly_slots(), [slot])
+        self.assertFalse(self.student.is_active)
+        self.assertEqual(result.created_count, 0)
+        self.assertEqual(result.skipped_inactive_count, 1)
+        self.assertIsNone(self.student.get_monthly_access_for(september))
+        self.assertFalse(StudentMonthlyPlan.objects.filter(student=self.student, month=september).exists())
 
     def test_monthly_rollover_restores_access_without_creating_a_plan_without_active_prior_source(self):
         august = date(2026, 8, 1)
@@ -543,7 +541,12 @@ class SchedulingUseCaseTests(TestCase):
                 raise RuntimeError('slot assignment failed')
             return original_assign_slots(plan, slots)
 
-        with mock.patch.object(StudentMonthlyPlan, 'assign_weekly_slots', side_effect=fail_only_for_student):
+        with mock.patch.object(
+            StudentMonthlyPlan,
+            'assign_weekly_slots',
+            autospec=True,
+            side_effect=fail_only_for_student,
+        ):
             result = rollover_monthly_access_statuses(month=september)
 
         self.assertEqual(len(result.failures), 1)
@@ -561,18 +564,18 @@ class SchedulingUseCaseTests(TestCase):
         self.assertEqual(StudentMonthlyPlan.objects.filter(student=self.student, month=september).count(), 1)
         self.assertEqual(restored_plan.get_weekly_slots(), [slot])
 
-    def test_monthly_rollover_repairs_active_access_with_booking_disabled(self):
-        target_month = date(2026, 9, 1)
+    def test_monthly_rollover_preserves_existing_target_access_decision(self):
+        target_month = normalize_month_start(self.today + timedelta(days=31))
         MonthlyAccessStatus.objects.create(
             student=self.student,
             month=target_month,
-            status=MonthlyAccessStatusType.ACTIVE,
+            status=MonthlyAccessStatusType.SUSPENDED,
             booking_enabled=False,
         )
 
         rollover_monthly_access_statuses(month=target_month)
 
-        self.assertTrue(self.student.get_monthly_access_for(target_month).booking_enabled)
+        self.assertFalse(self.student.get_monthly_access_for(target_month).booking_enabled)
 
     def test_monthly_rollover_copies_only_missing_active_prior_month_plans_in_slot_order(self):
         august = date(2026, 8, 1)
@@ -609,8 +612,8 @@ class SchedulingUseCaseTests(TestCase):
         self.assertEqual(existing_plan.notes, 'Conservar este plan')
         self.assertEqual(StudentMonthlyPlan.objects.filter(student=self.student, month=september).count(), 2)
 
-    def test_monthly_rollover_restores_access_without_resurrecting_cancelled_booking(self):
-        target_month = date(2026, 9, 1)
+    def test_monthly_rollover_preserves_global_deactivation_without_resurrecting_cancelled_booking(self):
+        target_month = normalize_month_start(self.today + timedelta(days=31))
         session = ClassSession.objects.create(
             section=self.section, date=target_month, start_time=time(9), end_time=time(10), capacity=4,
         )
@@ -624,7 +627,7 @@ class SchedulingUseCaseTests(TestCase):
 
         self.student.refresh_from_db()
         booking.refresh_from_db()
-        self.assertTrue(self.student.is_active)
+        self.assertFalse(self.student.is_active)
         self.assertEqual(booking.status, BookingStatus.CANCELLED)
         self.assertEqual(booking.cancellation_reason, BookingCancellationReason.GLOBAL_DEACTIVATION)
 
