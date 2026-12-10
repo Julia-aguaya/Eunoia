@@ -389,29 +389,12 @@
                         </div>
 
                         <div class="row-actions">
-                            {% if row.payment_label == 'Impaga' %}
-                                <form method="post" action="{% url 'admin-mark-student-paid' row.student.pk %}" class="action-form">
-                                    {% csrf_token %}
-                                    <input type="hidden" name="q" value="{{ admin_query }}">
-                                    <input type="hidden" name="next" value="{% url 'admin-student-list' %}{% if admin_status_filter != 'all' or admin_query %}?{% if admin_status_filter != 'all' %}status={{ admin_status_filter|urlencode }}{% endif %}{% if admin_status_filter != 'all' and admin_query %}&{% endif %}{% if admin_query %}q={{ admin_query|urlencode }}{% endif %}{% endif %}">
-                                    <button type="submit" class="action-button">{{ row.action_label }}</button>
-                                </form>
-                            {% else %}
-                                <form method="post" action="{% url 'admin-toggle-student-access' row.student.pk %}" class="action-form">
-                                    {% csrf_token %}
-                                    <input type="hidden" name="q" value="{{ admin_query }}">
-                                    <input type="hidden" name="next" value="{% url 'admin-student-list' %}{% if admin_status_filter != 'all' or admin_query %}?{% if admin_status_filter != 'all' %}status={{ admin_status_filter|urlencode }}{% endif %}{% if admin_status_filter != 'all' and admin_query %}&{% endif %}{% if admin_query %}q={{ admin_query|urlencode }}{% endif %}{% endif %}">
-                                    <button type="submit" name="access_action" value="{% if row.is_active %}suspend{% else %}activate{% endif %}" class="action-button">{{ row.action_label }}</button>
-                                </form>
-                            {% endif %}
-
-                            {% if row.is_active and row.payment_label == 'Sin definir' %}
-                                <form method="post" action="{% url 'admin-mark-student-paid' row.student.pk %}" class="action-form">
-                                    {% csrf_token %}
-                                    <input type="hidden" name="q" value="{{ admin_query }}">
-                                    <button type="submit" class="action-button">Registrar pago del mes</button>
-                                </form>
-                            {% endif %}
+                            <form method="post" action="{% url 'admin-toggle-student-access' row.student.pk %}" class="action-form">
+                                {% csrf_token %}
+                                <input type="hidden" name="q" value="{{ admin_query }}">
+                                <input type="hidden" name="next" value="{% url 'admin-student-list' %}{% if admin_status_filter != 'all' or admin_query %}?{% if admin_status_filter != 'all' %}status={{ admin_status_filter|urlencode }}{% endif %}{% if admin_status_filter != 'all' and admin_query %}&{% endif %}{% if admin_query %}q={{ admin_query|urlencode }}{% endif %}{% endif %}">
+                                <button type="submit" name="access_action" value="{% if row.is_active %}suspend{% else %}activate{% endif %}" class="action-button">{{ row.action_label }}</button>
+                            </form>
 
                             <a href="{{ row.detail_url }}" class="button-secondary">Ver detalle</a>
                         </div>

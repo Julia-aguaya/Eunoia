@@ -1735,6 +1735,18 @@ class MonthlyAccessStatus(TimeStampedModel):
     def activate_by_payment(self, actor=None, when=None):
         return self._persist_transition_to(MonthlyAccessStatusType.ACTIVE, actor=actor, when=when)
 
+    def enable_operational_access(self, actor=None):
+        if self.grants_operational_booking_access():
+            return self
+
+        self.status = MonthlyAccessStatusType.ACTIVE
+        self.booking_enabled = True
+        self.deactivated_at = None
+        if self.activated_at is None and actor is not None:
+            self.activated_by = actor
+        self.save(update_fields=self.transition_update_fields(self.status) if self.pk else None)
+        return self
+
     def suspend_operational_access(self, when=None):
         return self._persist_transition_to(MonthlyAccessStatusType.SUSPENDED, when=when)
 

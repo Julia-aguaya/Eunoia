@@ -518,9 +518,9 @@ class AdminPortalViewTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Suspender acceso')
-        self.assertContains(response, 'Registrar pago del mes')
+        self.assertNotContains(response, 'Registrar pago del mes')
         self.assertContains(response, 'Reactivar acceso')
-        self.assertContains(response, 'Activar acceso del mes')
+        self.assertContains(response, '>Activar acceso<', count=2)
         self.assertContains(response, 'Ver detalle', count=4)
 
     def test_staff_list_links_to_student_detail(self):
@@ -4006,6 +4006,20 @@ class AdminPortalViewTests(TestCase):
         self.assertTrue(self.active_student.is_active)
         self.assertContains(response, 'Se activo el acceso operativo de Ada Lovelace')
 
+    def test_staff_can_activate_pending_access_without_recording_payment(self):
+        self.client.force_login(self.staff_user)
+        response = self.client.post(
+            reverse('admin-toggle-student-access', args=[self.pending_student.pk]),
+            {'access_action': 'activate', 'q': 'grace'},
+            follow=True,
+        )
+
+        access = self.pending_student.get_monthly_access_for(self.current_month)
+        self.assertTrue(access.grants_operational_booking_access())
+        self.assertIsNone(access.activated_at)
+        self.assertContains(response, 'Suspender acceso')
+        self.assertNotContains(response, 'Registrar pago del mes')
+
     def test_staff_can_mark_student_paid_and_activate_access(self):
         self.client.force_login(self.staff_user)
 
@@ -4032,7 +4046,7 @@ class AdminPortalViewTests(TestCase):
         self.client.force_login(self.staff_user)
 
         response = self.client.get(reverse('admin-student-list'), {'q': 'ada'})
-        self.assertContains(response, 'Registrar pago del mes')
+        self.assertNotContains(response, 'Registrar pago del mes')
         self.assertContains(response, 'Suspender acceso')
         self.client.post(reverse('admin-mark-student-paid', args=[self.active_student.pk]))
 
