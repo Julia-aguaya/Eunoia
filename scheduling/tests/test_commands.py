@@ -71,20 +71,26 @@ class MaintainFixedBookingHorizonCommandTests(TestCase):
             return_value=SimpleNamespace(created_count=3, skipped_duplicates=9),
         ) as generate, patch(
             'scheduling.management.commands.maintain_fixed_booking_horizon.repair_expected_fixed_bookings',
-            return_value=[{'accion': 'CREATED'}, {'accion': 'ALREADY_BOOKED'}],
+            return_value=[
+                {'accion': 'CREATED', 'fecha': '2026-08-10'},
+                {'accion': 'ALREADY_BOOKED', 'fecha': '2026-08-10'},
+            ],
         ) as repair:
             call_command('maintain_fixed_booking_horizon', '--days-ahead', '42', stdout=out)
 
         expected_start = date(2026, 8, 10)
         expected_end = date(2026, 9, 20)
-        generate.assert_called_once_with(start_date=expected_start, end_date=expected_end)
+        generate.assert_called_once_with(
+            start_date=expected_start, end_date=expected_end, sync_monthly_plan_bookings=False,
+        )
         repair.assert_called_once_with(start_date=expected_start, end_date=expected_end, apply=True)
         self.assertIn('start=2026-08-10 end=2026-09-20', out.getvalue())
         self.assertIn('CREATED=1', out.getvalue())
+        self.assertIn('fixed_bookings_confirmed 2026-08-10=2', out.getvalue())
 
     def test_maintenance_records_capacity_conflicts_and_fails_closed(self):
         session = MagicMock(pk=17)
-        assessment = MagicMock()
+        assessment = SimpleNamespace(active_booking_count=4, capacity=4)
         out = StringIO()
         with patch(
             'scheduling.management.commands.maintain_fixed_booking_horizon.timezone.localdate',
@@ -94,7 +100,10 @@ class MaintainFixedBookingHorizonCommandTests(TestCase):
             return_value=SimpleNamespace(created_count=0, skipped_duplicates=1),
         ), patch(
             'scheduling.management.commands.maintain_fixed_booking_horizon.repair_expected_fixed_bookings',
-            return_value=[{'accion': 'SKIP_CAPACITY', 'session_id': 17}],
+            return_value=[{
+                'accion': 'SKIP_CAPACITY', 'session_id': 17,
+                'fecha': '2026-08-11', 'seccion': 'cadillac', 'horario': '09:00',
+            }],
         ), patch(
             'scheduling.management.commands.maintain_fixed_booking_horizon.ClassSession.objects.get',
             return_value=session,
@@ -106,6 +115,7 @@ class MaintainFixedBookingHorizonCommandTests(TestCase):
                 call_command('maintain_fixed_booking_horizon', stdout=out)
 
         record.assert_called_once()
+        self.assertIn('date=2026-08-11 section=cadillac time=09:00 booked=4 capacity=4', out.getvalue())
 
 
 class AuditInactiveMonthlyPlansCommandTests(TestCase):

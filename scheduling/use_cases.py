@@ -133,49 +133,29 @@ def _sync_monthly_plan_bookings_for_published_sessions(*, start_date, end_date, 
         return 0
 
     sessions_by_id = {session.id: session for session in sessions}
-    candidate_access_months = set()
-    month_starts = set()
-    for session in sessions:
-        month_start = normalize_month_start(session.date)
-        month_starts.add(month_start)
-        candidate_access_months.add(month_start)
-        if session.date.day <= 10:
-            candidate_access_months.add(add_months(month_start, -1))
-
-    active_accesses = list(
-        MonthlyAccessStatus.objects.select_related('student')
-        .filter(
-            month__in=candidate_access_months,
-            status=MonthlyAccessStatusType.ACTIVE,
-            booking_enabled=True,
-            student__is_active=True,
-        )
-        .order_by('student_id', 'month')
-    )
-    if not active_accesses:
-        return 0
+    active_accesses = MonthlyAccessStatus.objects.select_related('student').filter(
+        status=MonthlyAccessStatusType.ACTIVE,
+        booking_enabled=True,
+        student__is_active=True,
+    ).order_by('student_id')
+    months = {normalize_month_start(session.date) for session in sessions}
+    students_by_month = {
+        month: {access.student_id: access.student for access in active_accesses.effective_for(month)}
+        for month in months
+    }
+    students_by_id = {
+        student_id: student
+        for students in students_by_month.values()
+        for student_id, student in students.items()
+    }
 
     plan_cache = {}
-    access_cache = {}
-    students_by_id = {}
     candidate_pairs = []
-    candidate_student_ids = set()
-
-    for access in active_accesses:
-        students_by_id[access.student_id] = access.student
-        candidate_student_ids.add(access.student_id)
 
     for session in sessions:
-        for student_id, student in students_by_id.items():
-            access_key = (student_id, session.date)
-            has_operational_access = access_cache.get(access_key)
-            if has_operational_access is None:
-                has_operational_access = student.has_operational_booking_access_for(session.date)
-                access_cache[access_key] = has_operational_access
-            if not has_operational_access:
-                continue
-
-            plan_key = (student_id, normalize_month_start(session.date))
+        month = normalize_month_start(session.date)
+        for student_id, student in students_by_month[month].items():
+            plan_key = (student_id, month)
             effective_plans = plan_cache.get(plan_key)
             if effective_plans is None:
                 effective_plans = student.get_effective_monthly_plans_for(session.date)
@@ -197,6 +177,7 @@ def _sync_monthly_plan_bookings_for_published_sessions(*, start_date, end_date, 
         return 0
 
     bookings_by_pair = {}
+    candidate_student_ids = {student_id for _session_id, student_id in candidate_pairs}
     for booking in Booking.objects.filter(
         session_id__in=sessions_by_id.keys(),
         student_id__in=candidate_student_ids,

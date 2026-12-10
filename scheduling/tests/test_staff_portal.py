@@ -4006,7 +4006,20 @@ class AdminPortalViewTests(TestCase):
         self.assertTrue(self.active_student.is_active)
         self.assertContains(response, 'Se activo el acceso operativo de Ada Lovelace')
 
-    def test_staff_can_activate_pending_access_without_recording_payment(self):
+    def test_staff_can_activate_pending_access_and_load_fixed_bookings_without_recording_payment(self):
+        session = self.other_upcoming_session
+        slot = WeeklyClassSlot.objects.create(
+            section=session.section,
+            weekday=session.date.isoweekday(),
+            start_time=session.start_time,
+            end_time=session.end_time,
+        )
+        plan = StudentMonthlyPlan.objects.create(
+            student=self.pending_student,
+            month=normalize_month_start(session.date),
+            section=session.section,
+        )
+        plan.assign_weekly_slots([slot])
         self.client.force_login(self.staff_user)
         response = self.client.post(
             reverse('admin-toggle-student-access', args=[self.pending_student.pk]),
@@ -4017,6 +4030,9 @@ class AdminPortalViewTests(TestCase):
         access = self.pending_student.get_monthly_access_for(self.current_month)
         self.assertTrue(access.grants_operational_booking_access())
         self.assertIsNone(access.activated_at)
+        self.assertTrue(Booking.objects.filter(
+            student=self.pending_student, session=session, status=BookingStatus.BOOKED,
+        ).exists())
         self.assertContains(response, 'Suspender acceso')
         self.assertNotContains(response, 'Registrar pago del mes')
 

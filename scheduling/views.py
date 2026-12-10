@@ -1101,6 +1101,7 @@ def _reconcile_fixed_plan_bookings(
     backfill_missing_plans=True,
     backfill_end_date=None,
     allow_new_booking_over_history=False,
+    only_not_started=False,
 ):
     if not user.is_active or end_date < start_date:
         return {
@@ -1122,6 +1123,9 @@ def _reconcile_fixed_plan_bookings(
         .filter(date__range=(start_date, end_date), status=SessionStatus.SCHEDULED)
         .order_by('date', 'start_time')
     )
+    if only_not_started:
+        now = timezone.now()
+        candidate_sessions = [session for session in candidate_sessions if session.starts_at() > now]
     if not candidate_sessions:
         return {
             'created_count': 0,
@@ -3177,7 +3181,20 @@ def admin_toggle_student_access_view(request, student_id):
     )
 
     if change.activated:
+        today = timezone.localdate()
+        result = _reconcile_fixed_plan_bookings(
+            change.access.student,
+            start_date=today,
+            end_date=_resolve_student_portal_sync_end(reference_date=today),
+            backfill_missing_plans=False,
+            only_not_started=True,
+        )
         messages.success(request, f'Se activo el acceso operativo de {student.get_full_name() or student.email}.')
+        if result['conflicts']:
+            messages.warning(
+                request,
+                f"Quedaron reservas fijas sin cargar. {_summarize_fixed_booking_conflicts(result['conflicts'])}.",
+            )
     else:
         messages.success(request, f'Se suspendio el acceso operativo de {student.get_full_name() or student.email}.')
 

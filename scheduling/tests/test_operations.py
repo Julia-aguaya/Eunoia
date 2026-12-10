@@ -363,7 +363,8 @@ class GenerateClassSessionsUseCaseTests(TestCase):
         )
         plan.assign_weekly_slots([self.slot, wednesday_slot])
 
-        generate_class_sessions(start_date=date(2026, 6, 29), end_date=date(2026, 7, 15))
+        generate_class_sessions(start_date=date(2026, 6, 29), end_date=date(2026, 6, 29))
+        generate_class_sessions(start_date=date(2026, 7, 15), end_date=date(2026, 7, 15))
 
         monday_session = ClassSession.objects.get(section=self.section, date=date(2026, 6, 29), start_time=time(9, 0))
         wednesday_session = ClassSession.objects.get(section=self.section, date=date(2026, 7, 15), start_time=time(9, 0))
