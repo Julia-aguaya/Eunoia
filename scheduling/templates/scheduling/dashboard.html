@@ -612,7 +612,7 @@
                                     <form method="post" action="{% url 'cancel-booking' card.booking.id %}" style="margin: 0;">
                                         {% csrf_token %}
                                         <input type="hidden" name="next" value="{{ request.path }}">
-                                        <button type="submit" class="button-secondary">Cancelar turno</button>
+                                        <button type="submit" class="button-secondary">{{ card.cancel_action.label }}</button>
                                     </form>
                                 {% else %}
                                     <span class="button-disabled" aria-disabled="true">{{ card.cancel_action.label }}</span>
@@ -736,7 +736,7 @@
                 <span class="hint-icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 8h.01"></path><path d="M11 12h1v4h1"></path></svg>
                 </span>
-                <span>Si cancelás a tiempo, se genera una recuperación automáticamente.</span>
+                <span>{{ detail_booking_card.cancel_action.message }}</span>
             </div>
 
             <div class="detail-actions">
@@ -744,7 +744,7 @@
                     <form method="post" action="{% url 'cancel-booking' booking.id %}" style="margin: 0;">
                         {% csrf_token %}
                         <input type="hidden" name="next" value="{{ request.path }}">
-                        <button type="submit" class="button-danger">Cancelar turno</button>
+                        <button type="submit" class="button-danger">{{ detail_booking_card.cancel_action.label }}</button>
                     </form>
                 {% else %}
                     <span class="button-disabled" aria-disabled="true">{{ detail_booking_card.cancel_action.label }}</span>

@@ -44,6 +44,7 @@ from .models import (
     BookingStatus,
     ClassSession,
     HolidayClosure,
+    LateCancellationConfirmationRequired,
     MonthlyAccessStatus,
     MonthlyAccessStatusType,
     RecoveryCredit,
@@ -127,7 +128,7 @@ BOOKING_ERROR_MESSAGES = {
 
 CANCELLATION_ERROR_MESSAGES = {
     'Only active bookings can be cancelled.': 'Esta reserva ya no esta activa, asi que no se puede cancelar de nuevo desde la web.',
-    'Self-service cancellation is only allowed more than 2 hours before class start.': 'Esta reserva ya no puede cancelarse desde la web porque faltan 2 horas o menos para la clase.',
+    'Self-service cancellation is only allowed before class start.': 'La clase ya empezó y la reserva ya no se puede cancelar.',
     'Only the booking student can cancel this booking.': 'Solo podés cancelar tus propias reservas.',
 }
 
@@ -1292,28 +1293,27 @@ def _get_student_portal_context(
     upcoming_booking_cards = []
     for booking in upcoming_bookings:
         booking_status = _build_student_booking_status(user=user, booking=booking)
-        session_started = booking.session.starts_at() <= now
-        can_cancel = booking.remaining_time_until_start(when=now) > Booking.SELF_SERVICE_CANCELLATION_WINDOW
-        if can_cancel:
-            cancel_action = {
-                'can_cancel': True,
-                'label': 'Cancelar turno',
-                'message': 'Si cambiás de plan, podés cancelarlo desde acá. Si corresponde, la recuperación se genera automáticamente.',
-                'tone': 'ready',
-            }
-        elif session_started:
+        remaining = booking.remaining_time_until_start(when=now)
+        if remaining <= timedelta():
             cancel_action = {
                 'can_cancel': False,
                 'label': 'Clase usada',
                 'message': 'Esta clase ya empezó o ya pasó, así que no se puede cancelar desde el portal.',
                 'tone': 'blocked',
             }
+        elif remaining <= Booking.RECOVERY_CANCELLATION_NOTICE:
+            cancel_action = {
+                'can_cancel': True,
+                'label': 'Cancelar sin recuperación',
+                'message': 'Faltan 2 horas o menos. Podés cancelar la reserva, pero no vas a poder recuperar esta clase.',
+                'tone': 'warning',
+            }
         else:
             cancel_action = {
-                'can_cancel': False,
-                'label': 'Ventana cerrada',
-                'message': 'Podes cancelar tu reserva con mas de 2 horas de anticipacion.',
-                'tone': 'blocked',
+                'can_cancel': True,
+                'label': 'Cancelar turno',
+                'message': 'Si cancelás con más de 2 horas de anticipación, se genera una recuperación automáticamente.',
+                'tone': 'ready',
             }
         upcoming_booking_cards.append(
             {
@@ -2128,7 +2128,7 @@ def _build_booking_detail_modal_context(*, request, context):
             'detail_back_url': reverse('dashboard'),
         }
 
-    cancel_deadline = timezone.localtime(selected_card['booking'].session.starts_at() - Booking.SELF_SERVICE_CANCELLATION_WINDOW)
+    cancel_deadline = timezone.localtime(selected_card['booking'].session.starts_at())
     return {
         'detail_booking_card': selected_card,
         'detail_cancel_deadline': cancel_deadline,
@@ -2665,7 +2665,20 @@ def cancel_booking_view(request, booking_id):
     redirect_url = _get_safe_redirect_url(request, default_name='my-bookings')
 
     try:
-        cancellation = cancel_booking(booking_id=booking_id, student=request.user, actor=request.user)
+        cancellation = cancel_booking(
+            booking_id=booking_id,
+            student=request.user,
+            actor=request.user,
+            allow_late=request.POST.get('confirm_late') == '1',
+        )
+    except LateCancellationConfirmationRequired:
+        booking = get_object_or_404(
+            Booking.objects.select_related('session__section'), pk=booking_id, student=request.user,
+        )
+        return render(request, 'scheduling/confirm_late_cancellation.html', {
+            'booking': booking,
+            'return_url': redirect_url,
+        })
     except Booking.DoesNotExist as exc:
         raise Http404 from exc
     except ValidationError as exc:
@@ -2673,14 +2686,17 @@ def cancel_booking_view(request, booking_id):
     else:
         booking = cancellation.booking
         recovery_credit = cancellation.recovery_credit
-        messages.success(
-            request,
-            (
-                f'Cancelaste {booking.session.section.name} del {booking.session.date:%d/%m} '
-                f'a las {booking.session.start_time:%H:%M}. '
-                f'Se genero una recuperacion disponible hasta el {recovery_credit.expires_at:%d/%m/%Y}.'
-            ),
+        confirmation = (
+            f'Cancelaste {booking.session.section.name} del {booking.session.date:%d/%m} '
+            f'a las {booking.session.start_time:%H:%M}.'
         )
+        if recovery_credit is None:
+            messages.success(request, f'{confirmation} Esta cancelación no genera una recuperación.')
+        else:
+            messages.success(
+                request,
+                f'{confirmation} Se genero una recuperacion disponible hasta el {recovery_credit.expires_at:%d/%m/%Y}.',
+            )
 
     return redirect(redirect_url)
 

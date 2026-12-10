@@ -89,7 +89,7 @@ class CreateBookingResult:
 @dataclass(frozen=True)
 class CancelBookingResult:
     booking: Booking
-    recovery_credit: RecoveryCredit
+    recovery_credit: RecoveryCredit | None
 
 
 @dataclass(frozen=True)
@@ -281,9 +281,9 @@ def create_booking(
     )
 
 
-def cancel_booking(*, booking_id, student, actor=None, when=None):
+def cancel_booking(*, booking_id, student, actor=None, when=None, allow_late=True):
     booking = Booking.objects.select_related('session', 'session__section').get(pk=booking_id, student=student)
-    recovery_credit = booking.cancel_by_student(actor=actor or student, when=when)
+    recovery_credit = booking.cancel_by_student(actor=actor or student, when=when, allow_late=allow_late)
     updated_booking = Booking.objects.select_related('session', 'session__section').get(pk=booking.pk)
     return CancelBookingResult(booking=updated_booking, recovery_credit=recovery_credit)
 

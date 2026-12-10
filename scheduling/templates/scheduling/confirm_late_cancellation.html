@@ -1,0 +1,23 @@
+{% extends "scheduling/student_base.html" %}
+
+{% block title %}Confirmar cancelación | Eunoia{% endblock %}
+{% block hero_title %}Confirmar cancelación{% endblock %}
+{% block hero_copy %}{% endblock %}
+{% block hero_stats %}{% endblock %}
+{% block status_banner %}{% endblock %}
+
+{% block content %}
+    <article class="card">
+        <h3>{{ booking.session.section.name }}</h3>
+        <p class="meta">{{ booking.session.date|date:"d/m" }} · {{ booking.session.start_time|time:"H:i" }} hs</p>
+        <p>Faltan 2 horas o menos para la clase. Si cancelás la reserva, <strong>no vas a poder recuperar esta clase</strong>.</p>
+        <div class="empty-actions">
+            <a href="{{ return_url }}" class="button-secondary">Mantener reserva</a>
+            <form method="post" action="{% url 'cancel-booking' booking.id %}">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ return_url }}">
+                <button type="submit" name="confirm_late" value="1" class="button-danger">Sí, cancelar la reserva</button>
+            </form>
+        </div>
+    </article>
+{% endblock %}

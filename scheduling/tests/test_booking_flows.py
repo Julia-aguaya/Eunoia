@@ -569,7 +569,7 @@ class StudentPortalViewTests(TestCase):
         self.assertContains(response, 'Clase usada')
         self.assertNotContains(response, 'Ventana cerrada')
 
-    def test_dashboard_keeps_closed_window_label_for_upcoming_booking_inside_two_hours(self):
+    def test_dashboard_offers_cancellation_without_recovery_inside_two_hours(self):
         Booking.objects.filter(student=self.student).delete()
         near_session = ClassSession.objects.create(
             section=self.section,
@@ -586,8 +586,8 @@ class StudentPortalViewTests(TestCase):
         next_card = response.context['next_portal_turn_card']
         self.assertEqual(response.status_code, 200)
         self.assertEqual(next_card['booking'].pk, near_booking.pk)
-        self.assertEqual(next_card['cancel_action']['label'], 'Ventana cerrada')
-        self.assertContains(response, 'Ventana cerrada')
+        self.assertTrue(next_card['cancel_action']['can_cancel'])
+        self.assertContains(response, 'Cancelar sin recuperación')
         self.assertNotContains(response, 'Clase usada')
 
     def test_dashboard_auto_booking_is_idempotent_for_fixed_plan_sessions(self):
@@ -1312,10 +1312,13 @@ class WebBookingFlowTests(TestCase):
             follow=True,
         )
 
-    def post_cancellation(self, booking):
+    def post_cancellation(self, booking, *, confirm_late=False):
+        data = {'next': reverse('my-bookings')}
+        if confirm_late:
+            data['confirm_late'] = '1'
         return self.client.post(
             reverse('cancel-booking', args=[booking.pk]),
-            {'next': reverse('my-bookings')},
+            data,
             follow=True,
         )
 
@@ -1593,7 +1596,7 @@ class WebBookingFlowTests(TestCase):
         self.assertNotContains(dashboard_response, 'Cancelar turno')
         self.assertContains(dashboard_response, 'Turno cancelado')
 
-    def test_student_cannot_cancel_booking_inside_two_hour_window(self):
+    def test_student_can_confirm_late_cancellation_without_recovery(self):
         start_at = timezone.now() + timedelta(minutes=90)
         session = self.create_session_at(start_at)
         booking = Booking.objects.create_booking(session=session, student=self.student)
@@ -1603,7 +1606,16 @@ class WebBookingFlowTests(TestCase):
         booking.refresh_from_db()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(booking.status, BookingStatus.BOOKED)
-        self.assertContains(response, 'Esta reserva ya no puede cancelarse desde la web porque faltan 2 horas o menos para la clase.')
+        self.assertContains(response, 'no vas a poder recuperar esta clase')
+        self.assertContains(response, 'Mantener reserva')
+        self.assertContains(response, 'Sí, cancelar la reserva')
+
+        response = self.post_cancellation(booking, confirm_late=True)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, BookingStatus.CANCELLED)
+        self.assertEqual(booking.cancelled_by, self.student)
+        self.assertFalse(booking.cancellation_generates_recovery)
+        self.assertContains(response, 'Esta cancelación no genera una recuperación.')
         self.assertEqual(RecoveryCredit.objects.filter(student=self.student).count(), 0)
 
     def test_student_cannot_cancel_booking_that_is_already_inactive(self):
@@ -2051,27 +2063,42 @@ class BookingCancellationAndRecoveryTests(TestCase):
         self.assertEqual(recovery_credit.origin_session, session)
         self.assertEqual(recovery_credit.expires_at, recovery_credit.calculate_expiration_date(reference_date=session.date))
 
-    def test_late_cancellation_is_rejected(self):
-        start_at = timezone.now() + timedelta(hours=1, minutes=30)
+    def test_late_cancellation_frees_the_spot_without_recovery(self):
+        start_at = timezone.make_aware(datetime(2026, 12, 11, 9, 0))
         session = self.create_session(section=self.section, start_at=start_at)
         self.grant_access(self.student, session.date)
         booking = Booking.objects.create_booking(session=session, student=self.student)
 
-        with self.assertRaisesMessage(ValidationError, 'more than 2 hours before class start'):
-            booking.cancel_by_student(actor=self.student, when=timezone.now())
+        credit = booking.cancel_by_student(actor=self.student, when=start_at - timedelta(minutes=90))
 
         booking.refresh_from_db()
-        self.assertEqual(booking.status, BookingStatus.BOOKED)
+        self.assertIsNone(credit)
+        self.assertEqual(booking.status, BookingStatus.CANCELLED)
+        self.assertFalse(booking.cancellation_generates_recovery)
+        self.assertEqual(session.active_bookings().count(), 0)
         self.assertFalse(RecoveryCredit.objects.filter(student=self.student).exists())
 
-    def test_exact_two_hour_cancellation_is_rejected(self):
-        start_at = timezone.now() + timedelta(days=2)
+    def test_exact_two_hour_cancellation_does_not_generate_recovery(self):
+        start_at = timezone.make_aware(datetime(2026, 12, 11, 9, 0))
         session = self.create_session(section=self.section, start_at=start_at)
         self.grant_access(self.student, session.date)
         booking = Booking.objects.create_booking(session=session, student=self.student)
 
-        with self.assertRaisesMessage(ValidationError, 'more than 2 hours before class start'):
-            booking.cancel_by_student(actor=self.student, when=start_at - timedelta(hours=2))
+        credit = booking.cancel_by_student(actor=self.student, when=start_at - timedelta(hours=2))
+
+        booking.refresh_from_db()
+        self.assertIsNone(credit)
+        self.assertEqual(booking.status, BookingStatus.CANCELLED)
+        self.assertFalse(RecoveryCredit.objects.filter(student=self.student).exists())
+
+    def test_cancellation_at_class_start_is_rejected(self):
+        start_at = timezone.make_aware(datetime(2026, 12, 11, 9, 0))
+        session = self.create_session(section=self.section, start_at=start_at)
+        self.grant_access(self.student, session.date)
+        booking = Booking.objects.create_booking(session=session, student=self.student)
+
+        with self.assertRaisesMessage(ValidationError, 'before class start'):
+            booking.cancel_by_student(actor=self.student, when=start_at)
 
         booking.refresh_from_db()
         self.assertEqual(booking.status, BookingStatus.BOOKED)

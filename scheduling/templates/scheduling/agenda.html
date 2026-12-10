@@ -641,7 +641,7 @@
                                         <form method="post" action="{% url 'cancel-booking' booking.id %}" style="margin-top: 10px;">
                                             {% csrf_token %}
                                             <input type="hidden" name="next" value="{% url 'agenda' %}?month={{ agenda_month_start|date:'Y-m' }}">
-                                            <button type="submit" class="button-secondary">Cancelar turno</button>
+                                            <button type="submit" class="button-secondary">{{ card.cancel_action.label }}</button>
                                         </form>
                                     {% elif card.cancel_action %}
                                         <span class="button-disabled" aria-disabled="true">{{ card.cancel_action.label }}</span>
@@ -692,7 +692,7 @@
                     <form method="post" action="{% url 'cancel-booking' booking.id %}" style="margin: 0;">
                         {% csrf_token %}
                         <input type="hidden" name="next" value="{{ detail_back_url }}">
-                        <button type="submit" class="button-secondary">Cancelar turno</button>
+                        <button type="submit" class="button-secondary">{{ detail_booking_card.cancel_action.label }}</button>
                     </form>
                 {% elif detail_booking_card.cancel_action %}
                     <span class="button-disabled" aria-disabled="true">{{ detail_booking_card.cancel_action.label }}</span>

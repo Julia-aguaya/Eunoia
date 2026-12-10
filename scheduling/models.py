@@ -1141,6 +1141,10 @@ class BookingManager(models.Manager):
             return booking
 
 
+class LateCancellationConfirmationRequired(Exception):
+    """The portal must confirm a cancellation that will not earn a recovery."""
+
+
 class Booking(TimeStampedModel):
     ACTIVE_STATUSES = (BookingStatus.BOOKED,)
     STATUS_TRANSITIONS = {
@@ -1155,7 +1159,7 @@ class Booking(TimeStampedModel):
         BookingStatus.NO_SHOW: frozenset(),
         BookingStatus.MOVED: frozenset(),
     }
-    SELF_SERVICE_CANCELLATION_WINDOW = timedelta(hours=2)
+    RECOVERY_CANCELLATION_NOTICE = timedelta(hours=2)
     objects = BookingManager()
 
     session = models.ForeignKey(ClassSession, on_delete=models.CASCADE, related_name='bookings')
@@ -1503,8 +1507,7 @@ class Booking(TimeStampedModel):
 
             return new_booking
 
-    def cancel_by_student(self, *, actor=None, when=None):
-        cancellation_time = when or timezone.now()
+    def cancel_by_student(self, *, actor=None, when=None, allow_late=True):
         acting_user = actor or self.student
 
         if acting_user.pk != self.student_id:
@@ -1519,12 +1522,17 @@ class Booking(TimeStampedModel):
             if not booking.is_active_reservation():
                 raise ValidationError('Only active bookings can be cancelled.')
 
-            if booking.remaining_time_until_start(when=cancellation_time) <= self.SELF_SERVICE_CANCELLATION_WINDOW:
-                raise ValidationError('Self-service cancellation is only allowed more than 2 hours before class start.')
+            cancellation_time = when or timezone.now()
+            remaining = booking.remaining_time_until_start(when=cancellation_time)
+            if remaining <= timedelta():
+                raise ValidationError('Self-service cancellation is only allowed before class start.')
+            generates_recovery = remaining > self.RECOVERY_CANCELLATION_NOTICE
+            if not generates_recovery and not allow_late:
+                raise LateCancellationConfirmationRequired
 
             booking.cancelled_at = cancellation_time
             booking.cancelled_by = acting_user
-            booking.cancellation_generates_recovery = True
+            booking.cancellation_generates_recovery = generates_recovery
             booking._transition_to(
                 BookingStatus.CANCELLED,
                 update_fields=[
@@ -1536,6 +1544,9 @@ class Booking(TimeStampedModel):
                 ],
                 previous_status=booking.status,
             )
+
+            if not generates_recovery:
+                return None
 
             recovery_credit = RecoveryCredit(
                 student=booking.student,
