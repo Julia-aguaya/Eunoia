@@ -333,7 +333,7 @@ class GenerateClassSessionsUseCaseTests(TestCase):
         self.assertFalse(Booking.objects.filter(session=session, student=student, status=BookingStatus.BOOKED).exists())
         self.assertTrue(Booking.objects.filter(session=session, student=student, status=BookingStatus.CANCELLED).exists())
 
-    def test_use_case_auto_books_cross_month_grace_window_without_new_month_access(self):
+    def test_use_case_auto_books_across_months_without_new_month_access(self):
         wednesday_slot = WeeklyClassSlot.objects.create(
             section=self.section,
             weekday=Weekday.WEDNESDAY,
@@ -363,10 +363,10 @@ class GenerateClassSessionsUseCaseTests(TestCase):
         )
         plan.assign_weekly_slots([self.slot, wednesday_slot])
 
-        generate_class_sessions(start_date=date(2026, 6, 29), end_date=date(2026, 7, 1))
+        generate_class_sessions(start_date=date(2026, 6, 29), end_date=date(2026, 7, 15))
 
         monday_session = ClassSession.objects.get(section=self.section, date=date(2026, 6, 29), start_time=time(9, 0))
-        wednesday_session = ClassSession.objects.get(section=self.section, date=date(2026, 7, 1), start_time=time(9, 0))
+        wednesday_session = ClassSession.objects.get(section=self.section, date=date(2026, 7, 15), start_time=time(9, 0))
         self.assertTrue(Booking.objects.filter(session=monday_session, student=student, status=BookingStatus.BOOKED).exists())
         self.assertTrue(Booking.objects.filter(session=wednesday_session, student=student, status=BookingStatus.BOOKED).exists())
 

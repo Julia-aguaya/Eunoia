@@ -20,7 +20,7 @@ Para revisar pares esperados de alumna, plan fijo y sesion ya materializada sin 
 .venv\Scripts\python.exe scripts\audit_expected_fixed_bookings.py --start-date 2026-08-01 --end-date 2026-08-31 > auditoria.csv
 ```
 
-El script escribe CSV a stdout y errores a stderr. Solo considera sesiones `scheduled`, plan efectivo por seccion, slot activo/vigente que coincida en dia y horario, y `MonthlyAccessStatus` explicito `active` con `booking_enabled=True` para el mes de la sesion. No usa fallback de acceso ni llama reconciliadores, `create`, `update` o `delete`.
+El script escribe CSV a stdout y errores a stderr. Considera sesiones `scheduled`, el plan efectivo por sección, un turno semanal vigente que coincida en día y horario, y el último estado de acceso vigente en la fecha de la sesión. El script es de solo lectura.
 
 La columna `clasificacion` es estable: `A_booked`, `B_cancelled_*`, `C_other_status_*`, `D_never_booked` o `E_*` para corrupcion de historial, como reservas activas duplicadas. Cada fila representa un par esperado, incluso si hay historial de varias reservas.
 
@@ -111,21 +111,15 @@ Flujo pragmatico para una entrega minima:
 3. sesiones concretas: materializarlas con `.venv\Scripts\python.exe manage.py generate_class_sessions 2026-04-01 2026-04-30` o, para un arranque corto, con `bootstrap_eunoia --generate-next-days 14`;
 4. acceso mensual: activarlo desde `/staff/` o Django admin segun el caso.
 
-## Rollover mensual de acceso
+## Continuidad de acceso entre meses
 
-El primer dia de cada mes, ejecuta el rollover para crear acceso `active` y reservas habilitadas para las alumnas que siguen activas globalmente. Una desactivacion manual se conserva: el comando no reactiva alumnas con el login desactivado ni modifica un estado de acceso que el staff haya definido para el mes objetivo. El comando es idempotente y copia solo los planes activos que falten desde el mes inmediatamente anterior, con sus slots en el mismo orden. No modifica planes objetivo existentes, no duplica datos y no restablece reservas canceladas.
+El portal y la agenda aplican el último estado de acceso registrado hasta la fecha consultada. El acceso activo continúa al cambiar de mes y el equipo puede suspenderlo o reactivarlo desde el listado de alumnas. Las suspensiones y las aprobaciones pendientes siguen vigentes hasta que el equipo cambie el estado.
+
+El comando de rollover es opcional. Genera registros mensuales y copia los planes activos que falten desde el mes inmediatamente anterior. Respeta los estados de acceso existentes, las bajas globales y los bloqueos vigentes.
 
 ```bash
 .venv\Scripts\python.exe manage.py rollover_monthly_access_statuses --month 2026-09
 ```
-
-Cron recomendado para el dia 1 (ajusta el path del proyecto y el virtualenv; no queda configurado por este cambio):
-
-```cron
-0 5 1 * * cd /path/to/Eunoia && /path/to/Eunoia/.venv/bin/python manage.py rollover_monthly_access_statuses --month "$(date +\%Y-\%m)"
-```
-
-El staff puede suspender o desactivar manualmente durante el mes actual mediante sus flujos habituales, incluidos portal, admin e importacion CSV. Esas acciones siguen afectando login, planes y reservas segun corresponda; el rollover siguiente no las revierte ni revive reservas canceladas.
 
 ## Handoff operativo rapido
 

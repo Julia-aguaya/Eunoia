@@ -209,7 +209,7 @@ class MonthlyAccessStatusModelTests(TestCase):
         self.assertIn('deactivated_at', exc.exception.message_dict)
         self.assertIn('activated_by', exc.exception.message_dict)
 
-    def test_operational_access_falls_back_to_previous_active_month_until_day_ten(self):
+    def test_operational_access_stays_active_across_months_without_new_records(self):
         student = User.objects.create_user(
             email='cross-month-access@example.com',
             password='secret123',
@@ -225,7 +225,9 @@ class MonthlyAccessStatusModelTests(TestCase):
 
         self.assertEqual(student.get_operational_monthly_access_for(date(2026, 7, 1)), june_access)
         self.assertTrue(student.has_operational_booking_access_for(date(2026, 7, 10)))
-        self.assertFalse(student.has_operational_booking_access_for(date(2026, 7, 11)))
+        self.assertTrue(student.has_operational_booking_access_for(date(2026, 7, 31)))
+        self.assertEqual(student.get_operational_monthly_access_for(date(2027, 1, 15)), june_access)
+        self.assertIsNone(student.get_monthly_access_for(date(2027, 1, 15)))
 
     def test_operational_access_does_not_fall_back_when_current_month_is_explicitly_blocked(self):
         student = User.objects.create_user(
@@ -249,6 +251,8 @@ class MonthlyAccessStatusModelTests(TestCase):
 
         self.assertEqual(student.get_operational_monthly_access_for(date(2026, 7, 1)), july_access)
         self.assertFalse(student.has_operational_booking_access_for(date(2026, 7, 1)))
+        self.assertEqual(student.get_operational_monthly_access_for(date(2026, 9, 1)), july_access)
+        self.assertFalse(student.has_operational_booking_access_for(date(2026, 9, 1)))
 
 class SchedulingUseCaseTests(TestCase):
     def setUp(self):

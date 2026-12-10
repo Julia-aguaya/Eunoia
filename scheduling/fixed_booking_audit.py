@@ -89,9 +89,8 @@ def audit_expected_fixed_bookings(*, start_date, end_date):
     """Yield one row per expected student/plan-slot/scheduled-session pair.
 
     An expected pair requires the effective plan for that section, an active and
-    effective plan slot matching section/day/time, and explicit active monthly
-    access with booking enabled for the session month. This deliberately does
-    not use the first-ten-days operational-access fallback.
+    effective plan slot matching section/day/time, and active operational
+    access on the session date.
     """
     sessions = list(
         ClassSession.objects.select_related('section')
@@ -102,17 +101,13 @@ def audit_expected_fixed_bookings(*, start_date, end_date):
         return
 
     months = {normalize_month_start(session.date) for session in sessions}
-    accesses = MonthlyAccessStatus.objects.select_related('student').filter(
-        month__in=months,
+    active_accesses = MonthlyAccessStatus.objects.select_related('student').filter(
         status=MonthlyAccessStatusType.ACTIVE,
         booking_enabled=True,
         student__is_active=True,
-    ).order_by('student_id', 'month')
-    students_by_month = defaultdict(list)
-    for access in accesses:
-        students_by_month[access.month].append(access)
-
-    student_ids = {access.student_id for access in accesses}
+    ).order_by('student_id')
+    students_by_month = {month: list(active_accesses.effective_for(month)) for month in months}
+    student_ids = {access.student_id for accesses in students_by_month.values() for access in accesses}
     plans = (
         StudentMonthlyPlan.objects.filter(student_id__in=student_ids, month__lte=max(months), is_active=True)
         .select_related('student', 'section')

@@ -69,6 +69,7 @@ class MonthlyAccessRollover:
     created_count: int
     skipped_existing_count: int
     skipped_inactive_count: int
+    skipped_blocked_count: int
     failures: tuple['MonthlyAccessRolloverFailure', ...]
 
 
@@ -685,6 +686,7 @@ def rollover_monthly_access_statuses(*, month):
     created_count = 0
     skipped_existing_count = 0
     skipped_inactive_count = 0
+    skipped_blocked_count = 0
     failures = []
     student_ids = list(User.objects.filter(role=UserRole.STUDENT).values_list('pk', flat=True))
 
@@ -698,12 +700,17 @@ def rollover_monthly_access_statuses(*, month):
 
                 access = (
                     MonthlyAccessStatus.objects.select_for_update()
-                    .filter(student=student, month=target_month)
+                    .filter(student=student, month__lte=target_month)
+                    .order_by('-month')
                     .first()
                 )
                 if access is not None:
-                    skipped_existing_count += 1
-                    continue
+                    if access.month == target_month:
+                        skipped_existing_count += 1
+                        continue
+                    if not access.grants_operational_booking_access():
+                        skipped_blocked_count += 1
+                        continue
 
                 try:
                     with transaction.atomic():
@@ -772,16 +779,25 @@ def rollover_monthly_access_statuses(*, month):
         created_count=created_count,
         skipped_existing_count=skipped_existing_count,
         skipped_inactive_count=skipped_inactive_count,
+        skipped_blocked_count=skipped_blocked_count,
         failures=tuple(failures),
     )
 
 
-def activate_student_monthly_access(*, student, actor=None, month=None, record_audit=False, synchronize_global_auth=False):
+def activate_student_monthly_access(
+    *, student, actor=None, month=None, record_audit=False, synchronize_global_auth=False, record_payment=False,
+):
     with transaction.atomic():
         locked_student = User.objects.select_for_update().get(pk=student.pk)
         access, created = _get_or_create_monthly_access(student=locked_student, month=month)
         access_changed = not access.grants_operational_booking_access()
-        access.activate_by_payment(actor=actor)
+        if record_payment and not access_changed and access.activated_at is None:
+            access.activated_at = timezone.now()
+            access.activated_by = actor
+            access.save(update_fields=['activated_at', 'activated_by', 'updated_at'])
+            access_changed = True
+        else:
+            access.activate_by_payment(actor=actor)
         auth_changed = (
             _set_student_auth_active(student=locked_student, is_active=True)
             if synchronize_global_auth else False
@@ -852,18 +868,17 @@ def reactivate_student_globally(*, student):
     return auth_changed
 
 
-def toggle_student_monthly_access(*, student, actor=None, month=None, record_audit=False, synchronize_global_auth=False):
-    access = student.get_monthly_access_for(month or timezone.localdate())
-
-    if access is not None and access.grants_operational_booking_access():
-        result = suspend_student_monthly_access(
-            student=student, actor=actor, month=month, record_audit=record_audit,
+def toggle_student_monthly_access(
+    *, student, actor=None, month=None, record_audit=False, synchronize_global_auth=False, activate=None,
+):
+    target_month = normalize_month_start(month or timezone.localdate())
+    with transaction.atomic():
+        locked_student = User.objects.select_for_update().get(pk=student.pk)
+        if activate is None:
+            activate = not locked_student.has_operational_booking_access_for(target_month)
+        change_access = activate_student_monthly_access if activate else suspend_student_monthly_access
+        result = change_access(
+            student=locked_student, actor=actor, month=target_month, record_audit=record_audit,
             synchronize_global_auth=synchronize_global_auth,
         )
-        return MonthlyAccessToggle(access=result.access, activated=False)
-
-    result = activate_student_monthly_access(
-        student=student, actor=actor, month=month, record_audit=record_audit,
-        synchronize_global_auth=synchronize_global_auth,
-    )
-    return MonthlyAccessToggle(access=result.access, activated=True)
+    return MonthlyAccessToggle(access=result.access, activated=activate)

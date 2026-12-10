@@ -11,7 +11,6 @@ from .models import (
     BookingStatus,
     ClassSession,
     MonthlyAccessStatus,
-    MonthlyAccessStatusType,
     RecoveryCredit,
     SessionStatus,
     StudentMonthlyPlan,
@@ -270,10 +269,6 @@ def materialize_fixed_booking_lock_context(*, student_id, session_id):
     return {
         'student_id': student_id,
         'session_id': session_id,
-        'access_ids': list(
-            MonthlyAccessStatus.objects.filter(student_id=student_id)
-            .order_by('pk').values_list('pk', flat=True)
-        ),
         'plan_id': plan_id,
         'plan_slot_ids': plan_slot_ids,
         'slot_ids': slot_ids,
@@ -291,7 +286,7 @@ def lock_fixed_booking_context(*, lock_context):
     locked_session = ClassSession.objects.select_for_update().get(pk=lock_context['session_id'])
     locked_accesses = list(
         MonthlyAccessStatus.objects.select_for_update()
-        .filter(pk__in=lock_context['access_ids']).order_by('pk')
+        .filter(student_id=locked_student.pk, month__lte=normalize_month_start(locked_session.date)).order_by('pk')
     )
     locked_plan = None
     if lock_context['plan_id'] is not None:
@@ -327,18 +322,10 @@ def _lock_restore_context(*, student_id, session_id):
 
 def fixed_booking_context_is_eligible(*, student, session):
     """Re-read the minimal current fixed-plan eligibility without relation traversal."""
-    if not student.is_active or session.status != SessionStatus.SCHEDULED:
+    if session.status != SessionStatus.SCHEDULED or not student.has_operational_booking_access_for(session.date):
         return False
 
     target_month = normalize_month_start(session.date)
-    if not MonthlyAccessStatus.objects.filter(
-        student_id=student.pk,
-        month=target_month,
-        status=MonthlyAccessStatusType.ACTIVE,
-        booking_enabled=True,
-    ).exists():
-        return False
-
     plan_queryset = StudentMonthlyPlan.objects.filter(
             student_id=student.pk,
             section_id=session.section_id,
@@ -374,12 +361,12 @@ def fixed_booking_context_is_eligible_locked(
         return False
 
     target_month = normalize_month_start(session.date)
-    if not any(
-        access.month == target_month
-        and access.status == MonthlyAccessStatusType.ACTIVE
-        and access.booking_enabled
-        for access in locked_accesses
-    ):
+    access = max(
+        (access for access in locked_accesses if access.month <= target_month),
+        key=lambda access: access.month,
+        default=None,
+    )
+    if access is None or not access.grants_operational_booking_access():
         return False
     if locked_plan is None:
         return False

@@ -70,7 +70,7 @@ from .use_cases import (
     generate_class_sessions,
     grant_manual_recovery_credit,
     remove_makeup_booking,
-    suspend_student_monthly_access,
+    toggle_student_monthly_access,
 )
 
 
@@ -245,7 +245,19 @@ def _get_post_login_redirect_url(*, user, next_url=''):
     return next_url or _get_default_portal_url(user)
 
 
-def _build_admin_status_badges(access):
+def _build_admin_status_badges(access, *, student_active, month):
+    if not student_active:
+        return {
+            'operational_label': 'Bloqueado',
+            'operational_tone': 'danger',
+            'payment_label': 'Al día' if access and access.month == month and access.activated_at else 'Sin definir',
+            'payment_tone': 'muted',
+            'action_label': 'Reactivar acceso',
+            'is_active': False,
+            'summary_key': 'suspended',
+            'filter_key': 'pending',
+        }
+
     if access is None:
         return {
             'operational_label': 'Sin estado cargado',
@@ -259,11 +271,12 @@ def _build_admin_status_badges(access):
         }
 
     if access.grants_operational_booking_access():
+        payment_recorded = access.month == month and access.activated_at is not None
         return {
             'operational_label': 'Activo',
             'operational_tone': 'success',
-            'payment_label': 'Al día',
-            'payment_tone': 'success',
+            'payment_label': 'Al día' if payment_recorded else 'Sin definir',
+            'payment_tone': 'success' if payment_recorded else 'muted',
             'action_label': 'Suspender acceso',
             'is_active': True,
             'summary_key': 'active',
@@ -387,9 +400,9 @@ def _join_labels_with_y(labels):
 
 
 def _build_admin_student_row(student, access, *, query='', target_date=None):
-    badges = _build_admin_status_badges(access)
-    initials = ''.join(part[0] for part in [student.first_name, student.last_name] if part).upper()[:2] or student.email[:2].upper()
     activity_date = target_date or timezone.localdate()
+    badges = _build_admin_status_badges(access, student_active=student.is_active, month=normalize_month_start(activity_date))
+    initials = ''.join(part[0] for part in [student.first_name, student.last_name] if part).upper()[:2] or student.email[:2].upper()
     return {
         'student': student,
         'current_access': access,
@@ -409,8 +422,8 @@ def _get_admin_students_context(*, query='', status_filter='all'):
         .prefetch_related(
             Prefetch(
                 'monthly_access_statuses',
-                queryset=MonthlyAccessStatus.objects.filter(month=current_month),
-                to_attr='current_month_accesses',
+                queryset=MonthlyAccessStatus.objects.effective_for(current_month),
+                to_attr='effective_month_accesses',
             ),
             Prefetch(
                 'monthly_plans',
@@ -439,7 +452,7 @@ def _get_admin_students_context(*, query='', status_filter='all'):
     }
 
     for student in students:
-        access = student.current_month_accesses[0] if student.current_month_accesses else None
+        access = student.effective_month_accesses[0] if student.effective_month_accesses else None
         row = _build_admin_student_row(student, access, query=query, target_date=current_month)
         summary[row['summary_key']] += 1
         if row['payment_label'] == 'Impaga':
@@ -715,7 +728,10 @@ def _get_admin_student_detail_context(student, *, query='', month=None, section=
     current_monthly_plans = student.get_effective_monthly_plans_for(selected_month)
     activity_section = _get_student_activity_section(student, target_date=selected_month)
     activity_label = _get_student_activity_label(student, target_date=selected_month)
-    status_badges = _build_admin_status_badges(current_access)
+    effective_access = student.get_operational_monthly_access_for(today) if current_access is None else current_access
+    status_badges = _build_admin_status_badges(
+        effective_access, student_active=student.is_active, month=normalize_month_start(today),
+    )
     relevant_credits = list(
         student.recovery_credits.select_related('section', 'origin_session')
         .exclude(status__in=[RecoveryCreditStatus.REVOKED, RecoveryCreditStatus.USED])
@@ -3132,6 +3148,7 @@ def admin_mark_student_paid_view(request, student_id):
         month=current_month,
         record_audit=True,
         synchronize_global_auth=True,
+        record_payment=True,
     )
 
     messages.success(
@@ -3151,33 +3168,17 @@ def admin_toggle_student_access_view(request, student_id):
     if redirect_url == reverse('admin-student-list') and query:
         redirect_url = _build_admin_redirect_url(query=query)
     student = get_object_or_404(User.objects.select_related('primary_section'), pk=student_id, role=UserRole.STUDENT)
-    current_month = normalize_month_start(timezone.localdate())
-    current_access = student.get_monthly_access_for(current_month)
+    change = toggle_student_monthly_access(
+        student=student,
+        actor=request.user,
+        record_audit=True,
+        synchronize_global_auth=True,
+        activate={'activate': True, 'suspend': False}.get(request.POST.get('access_action')),
+    )
 
-    if current_access is not None and current_access.grants_operational_booking_access():
-        change = suspend_student_monthly_access(
-            student=student,
-            actor=request.user,
-            month=current_month,
-            record_audit=True,
-            synchronize_global_auth=True,
-        )
-        activated = False
+    if change.activated:
+        messages.success(request, f'Se activo el acceso operativo de {student.get_full_name() or student.email}.')
     else:
-        change = activate_student_monthly_access(
-            student=student,
-            actor=request.user,
-            month=current_month,
-            record_audit=True,
-            synchronize_global_auth=True,
-        )
-        activated = True
-
-    access = change.access
-
-    if activated:
-        messages.success(request, f'Se activo el acceso operativo de {student.get_full_name() or student.email} para {access.month:%m/%Y}.')
-    else:
-        messages.success(request, f'Se suspendio el acceso operativo de {student.get_full_name() or student.email} para {access.month:%m/%Y}.')
+        messages.success(request, f'Se suspendio el acceso operativo de {student.get_full_name() or student.email}.')
 
     return redirect(redirect_url)

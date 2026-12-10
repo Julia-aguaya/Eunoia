@@ -309,15 +309,18 @@ class RolloverMonthlyAccessStatusesCommandTests(TestCase):
         self.assertFalse(target_access.booking_enabled)
         self.assertIn('accesses created=0; existing accesses=1', out.getvalue())
 
-    def test_command_reenables_next_month_after_monthly_nonpayment_and_generates_booking(self):
+    def test_command_preserves_prior_suspension_even_when_login_is_active(self):
         august_access = self.student.get_monthly_access_for(date(2026, 8, 1))
         august_access.suspend_operational_access()
 
-        call_command('rollover_monthly_access_statuses', '--month', '2026-09')
+        out = StringIO()
+        call_command('rollover_monthly_access_statuses', '--month', '2026-09', stdout=out)
         generate_class_sessions(start_date=date(2026, 9, 1), end_date=date(2026, 9, 1))
 
         session = ClassSession.objects.get(date=date(2026, 9, 1), start_time=time(9, 0))
-        self.assertTrue(Booking.objects.filter(session=session, student=self.student, status=BookingStatus.BOOKED).exists())
+        self.assertIsNone(self.student.get_monthly_access_for(session.date))
+        self.assertFalse(Booking.objects.filter(session=session, student=self.student).exists())
+        self.assertIn('students with an existing operational block=1', out.getvalue())
 
     def test_command_skips_globally_deactivated_student(self):
         deactivate_student_globally(student=self.student)
@@ -373,7 +376,8 @@ class RolloverMonthlyAccessStatusesCommandTests(TestCase):
         )
         self.assertIn(
             'month=2026-09; students evaluated=2; accesses created=1; existing accesses=0; '
-            'students skipped due to global deactivation=0; errors/failures=1. Rollover completed with failures.',
+            'students skipped due to global deactivation=0; errors/failures=1; '
+            'students with an existing operational block=0. Rollover completed with failures.',
             err.getvalue(),
         )
 

@@ -304,6 +304,7 @@ class AdminPortalViewTests(TestCase):
             month=self.current_month,
             status=MonthlyAccessStatusType.ACTIVE,
             booking_enabled=True,
+            activated_at=timezone.now(),
         )
         MonthlyAccessStatus.objects.create(
             student=self.pending_student,
@@ -439,6 +440,31 @@ class AdminPortalViewTests(TestCase):
         self.assertContains(response, self.section.name)
         self.assertContains(response, 'Al día')
         self.assertNotContains(response, 'Grace Hopper')
+
+    def test_staff_can_suspend_and_reactivate_inherited_access_from_the_list(self):
+        next_month = normalize_month_start(self.current_month + timedelta(days=31))
+        following_month = normalize_month_start(next_month + timedelta(days=31))
+        self.client.force_login(self.staff_user)
+        toggle_url = reverse('admin-toggle-student-access', args=[self.active_student.pk])
+
+        with mock.patch('scheduling.views.timezone.localdate', return_value=next_month.replace(day=21)):
+            response = self.client.get(reverse('admin-student-list'), {'q': 'ada'})
+            self.assertContains(response, 'Suspender acceso')
+            self.assertContains(response, 'Sin definir')
+            self.assertIsNone(self.active_student.get_monthly_access_for(next_month))
+
+            self.client.post(toggle_url, {'access_action': 'suspend'})
+            self.client.post(toggle_url, {'access_action': 'suspend'})
+            self.active_student.refresh_from_db()
+            self.assertFalse(self.active_student.is_active)
+            self.assertFalse(self.active_student.has_operational_booking_access_for(following_month))
+
+            response = self.client.get(reverse('admin-student-list'), {'q': 'ada', 'status': 'inactive'})
+            self.assertContains(response, 'Reactivar acceso')
+            self.client.post(toggle_url, {'access_action': 'activate'})
+            self.active_student.refresh_from_db()
+            self.assertTrue(self.active_student.is_active)
+            self.assertTrue(self.active_student.has_operational_booking_access_for(following_month))
 
     def test_staff_list_hides_inactive_students(self):
         self.active_student.is_active = False
@@ -3998,6 +4024,21 @@ class AdminPortalViewTests(TestCase):
         self.assertEqual(audit_log.actor, self.staff_user)
         self.assertEqual(audit_log.payload['status'], MonthlyAccessStatusType.ACTIVE)
         self.assertContains(response, 'Se registró el pago de Grace Hopper y el acceso quedó activo')
+
+    def test_staff_can_record_payment_for_a_student_who_already_has_access(self):
+        access = self.active_student.get_monthly_access_for(self.current_month)
+        access.activated_at = None
+        access.save(update_fields=['activated_at'])
+        self.client.force_login(self.staff_user)
+
+        response = self.client.get(reverse('admin-student-list'), {'q': 'ada'})
+        self.assertContains(response, 'Registrar pago del mes')
+        self.assertContains(response, 'Suspender acceso')
+        self.client.post(reverse('admin-mark-student-paid', args=[self.active_student.pk]))
+
+        access.refresh_from_db()
+        self.assertIsNotNone(access.activated_at)
+        self.assertEqual(access.activated_by, self.staff_user)
 
     def test_admin_class_agenda_requires_login(self):
         response = self.client.get(reverse('admin-class-agenda'))

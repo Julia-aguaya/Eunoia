@@ -597,20 +597,20 @@ class WebRecoveryFlowTests(TestCase):
             dashboard_response = self.client.get(reverse('dashboard'))
         self.assertContains(dashboard_response, '1 aplicadas')
 
-    def test_student_can_use_recovery_during_cross_month_grace_window_without_new_access(self):
-        fixed_now = timezone.make_aware(datetime(2026, 6, 27, 12, 0))
+    def test_student_can_use_recovery_after_day_ten_without_new_month_access(self):
+        fixed_now = timezone.make_aware(datetime(2026, 7, 11, 12, 0))
         today = fixed_now.date()
         self.fixed_now = fixed_now
         self.today = today
         MonthlyAccessStatus.objects.filter(student=self.student).delete()
         MonthlyAccessStatus.objects.create(
             student=self.student,
-            month=today,
+            month=date(2026, 6, 1),
             status=MonthlyAccessStatusType.ACTIVE,
             booking_enabled=True,
         )
         origin_session = self.create_session_on(today, start_hour=8)
-        target_session = self.create_session_on(date(2026, 7, 1), start_hour=12)
+        target_session = self.create_session_on(date(2026, 7, 15), start_hour=12)
         credit = self.create_available_credit(origin_session=origin_session, expires_at=today + timedelta(days=30))
         MonthlyAccessStatus.objects.filter(student=self.student, month=date(2026, 7, 1)).delete()
 

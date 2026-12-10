@@ -9,7 +9,7 @@ from scheduling.use_cases import rollover_monthly_access_statuses
 class Command(BaseCommand):
     help = (
         'Create active monthly access for globally active students while preserving '
-        'explicit target-month access decisions.'
+        'existing access decisions, including carried-forward blocks.'
     )
 
     def add_arguments(self, parser):
@@ -36,7 +36,8 @@ class Command(BaseCommand):
             f'accesses created={result.created_count}; '
             f'existing accesses={result.skipped_existing_count}; '
             f'students skipped due to global deactivation={result.skipped_inactive_count}; '
-            f'errors/failures={len(result.failures)}.'
+            f'errors/failures={len(result.failures)}; '
+            f'students with an existing operational block={result.skipped_blocked_count}.'
         )
         if result.failures:
             self.stderr.write(f'{summary} Rollover completed with failures.')

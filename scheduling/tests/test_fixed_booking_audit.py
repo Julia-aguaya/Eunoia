@@ -2,6 +2,7 @@ from datetime import date, time
 
 from ._shared import *
 from scheduling.fixed_booking_audit import audit_expected_fixed_bookings, classify_bookings
+from scheduling.fixed_booking_repair import repair_expected_fixed_bookings
 
 
 class FixedBookingAuditTests(TestCase):
@@ -54,7 +55,7 @@ class FixedBookingAuditTests(TestCase):
         technical_cancelled = self.booking(BookingStatus.CANCELLED)
         self.assertEqual(classify_bookings([technical_cancelled])[1], 'B_cancelled_technical_or_other_without_recovery')
 
-    def test_audits_only_explicitly_eligible_fixed_plan_pairs(self):
+    def test_audits_and_repairs_fixed_plan_with_inherited_access(self):
         slot = WeeklyClassSlot.objects.create(
             section=self.section, weekday=self.session.date.isoweekday(), start_time=self.session.start_time,
             end_time=self.session.end_time, is_active=True,
@@ -63,8 +64,19 @@ class FixedBookingAuditTests(TestCase):
         self.session.save(update_fields=['slot', 'updated_at'])
         plan = StudentMonthlyPlan.objects.create(student=self.student, month=date(2026, 8, 1), section=self.section)
         plan.assign_weekly_slots([slot])
-        rows = list(audit_expected_fixed_bookings(start_date=self.session.date, end_date=self.session.date))
+        MonthlyAccessStatus.objects.filter(student=self.student).update(month=date(2026, 6, 1))
+        audit_range = {'start_date': self.session.date, 'end_date': self.session.date}
+        rows = list(audit_expected_fixed_bookings(**audit_range))
 
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]['plan_id'], plan.id)
         self.assertEqual(rows[0]['clasificacion'], 'D_never_booked')
+        self.assertEqual(repair_expected_fixed_bookings(**audit_range, apply=True)[0]['accion'], 'CREATED')
+        self.assertTrue(Booking.objects.filter(student=self.student, session=self.session, status=BookingStatus.BOOKED).exists())
+
+        MonthlyAccessStatus.objects.create(
+            student=self.student,
+            month=date(2026, 7, 1),
+            status=MonthlyAccessStatusType.SUSPENDED,
+        )
+        self.assertEqual(list(audit_expected_fixed_bookings(**audit_range)), [])

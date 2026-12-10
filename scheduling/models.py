@@ -5,7 +5,7 @@ from django.contrib.auth.base_user import BaseUserManager
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.utils import timezone
 
 
@@ -382,19 +382,9 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
         if not self.is_active:
             return None
 
-        access = self.get_monthly_access_for(target_date)
-        if access is not None:
-            return access
-
-        if target_date.day > 10:
-            return None
-
-        previous_month = add_months(normalize_month_start(target_date), -1)
-        previous_access = self.monthly_access_statuses.filter(month=previous_month).first()
-        if previous_access is None or not previous_access.grants_operational_booking_access():
-            return None
-
-        return previous_access
+        return self.monthly_access_statuses.filter(
+            month__lte=normalize_month_start(target_date),
+        ).order_by('-month').first()
 
     def set_initial_password(self, raw_password, *, require_password_change=True):
         self.set_password(raw_password)
@@ -1561,7 +1551,18 @@ class Booking(TimeStampedModel):
             return recovery_credit
 
 
+class MonthlyAccessStatusQuerySet(models.QuerySet):
+    def effective_for(self, target_date):
+        latest_month = self.model.objects.filter(
+            student_id=OuterRef('student_id'),
+            month__lte=normalize_month_start(target_date),
+        ).order_by('-month').values('month')[:1]
+        return self.filter(month=Subquery(latest_month))
+
+
 class MonthlyAccessStatus(TimeStampedModel):
+    objects = MonthlyAccessStatusQuerySet.as_manager()
+
     STATUS_TRANSITIONS = {
         MonthlyAccessStatusType.PENDING_PAYMENT: frozenset({
             MonthlyAccessStatusType.ACTIVE,

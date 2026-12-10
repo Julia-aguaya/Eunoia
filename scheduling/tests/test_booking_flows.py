@@ -1358,20 +1358,20 @@ class WebBookingFlowTests(TestCase):
         self.assertTrue(Booking.objects.filter(session=session, student=self.student, status=BookingStatus.BOOKED).exists())
         self.assertContains(response, 'Reservaste Reformer Abajo')
 
-    def test_student_can_book_cross_month_session_during_grace_window_without_new_month_access(self):
-        fixed_now = timezone.make_aware(datetime(2026, 6, 27, 12, 0))
+    def test_student_can_book_after_day_ten_without_new_month_access(self):
+        fixed_now = timezone.make_aware(datetime(2026, 7, 11, 12, 0))
         today = fixed_now.date()
         self.today = today
         MonthlyAccessStatus.objects.filter(student=self.student).delete()
         MonthlyAccessStatus.objects.create(
             student=self.student,
-            month=today,
+            month=date(2026, 6, 1),
             status=MonthlyAccessStatusType.ACTIVE,
             booking_enabled=True,
         )
         target_session = ClassSession.objects.create(
             section=self.section,
-            date=date(2026, 7, 1),
+            date=date(2026, 7, 15),
             start_time=time(10, 0),
             end_time=time(11, 0),
             capacity=3,
@@ -2302,18 +2302,23 @@ class BookingMoveLifecycleTests(TestCase):
         with self.assertRaisesMessage(ValidationError, 'already has an active booking'):
             booking.move_to_session(target_session=duplicate_session)
 
-    def test_move_to_session_requires_operational_access_for_target_month(self):
+    def test_move_to_session_rejects_explicit_suspension_for_target_month(self):
         original_session = self.create_session(target_date=date(2026, 6, 10), start_hour=9)
         target_session = self.create_session(target_date=date(2026, 7, 12), start_hour=10)
         self.grant_access(self.student, original_session.date)
+        MonthlyAccessStatus.objects.create(
+            student=self.student,
+            month=target_session.date,
+            status=MonthlyAccessStatusType.SUSPENDED,
+        )
         booking = Booking.objects.create_booking(session=original_session, student=self.student)
 
         with self.assertRaisesMessage(ValidationError, 'active monthly operational access'):
             booking.move_to_session(target_session=target_session)
 
-    def test_move_to_session_allows_cross_month_grace_window_without_new_month_access(self):
+    def test_move_to_session_allows_cross_month_access_without_new_month_record(self):
         original_session = self.create_session(target_date=date(2026, 6, 27), start_hour=9)
-        target_session = self.create_session(target_date=date(2026, 7, 1), start_hour=10)
+        target_session = self.create_session(target_date=date(2026, 7, 21), start_hour=10)
         self.grant_access(self.student, original_session.date)
         MonthlyAccessStatus.objects.filter(student=self.student, month=date(2026, 7, 1)).delete()
         booking = Booking.objects.create_booking(session=original_session, student=self.student)
