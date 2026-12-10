@@ -374,7 +374,7 @@
     {% if not operational_status.can_operate %}
         <article class="card recovery-card">
             <div class="empty">
-                <p class="empty-copy"><strong>Este mes no podés reservar ni cancelar desde el portal.</strong></p>
+                <p class="empty-copy"><strong>{{ operational_status.message }}</strong></p>
                 <p class="meta">Tus turnos activos siguen visibles para seguimiento y podés revisar la agenda cuando necesites contexto.</p>
             </div>
         </article>

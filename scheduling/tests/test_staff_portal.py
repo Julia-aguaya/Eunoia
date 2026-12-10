@@ -5,98 +5,6 @@ from scheduling.forms import StaffStudentMonthlyPlanForm
 
 from ._shared import *
 
-class MonthlyAccessAdminActionTests(TestCase):
-    def setUp(self):
-        self.section = Section.objects.get(code='cadillac')
-        self.staff_user = User.objects.create_user(
-            email='monthly-access-admin@example.com',
-            password='AdminSecret2026!',
-            first_name='Grace',
-            last_name='Hopper',
-            role='admin',
-            is_staff=True,
-            primary_section=self.section,
-        )
-        self.student = User.objects.create_user(
-            email='monthly-access-student@example.com',
-            password='StudentSecret2026!',
-            first_name='Ada',
-            last_name='Lovelace',
-            primary_section=self.section,
-        )
-        self.month = normalize_month_start(timezone.localdate())
-        self.admin_site = AdminSite()
-        self.model_admin = MonthlyAccessStatusAdmin(MonthlyAccessStatus, self.admin_site)
-        self.messages = []
-        self.model_admin.message_user = lambda _request, message: self.messages.append(message)
-
-    def test_activate_access_action_uses_monthly_access_use_case_and_records_audit(self):
-        access = MonthlyAccessStatus.objects.create(
-            student=self.student,
-            month=self.month,
-            status=MonthlyAccessStatusType.PENDING_PAYMENT,
-            booking_enabled=False,
-        )
-        request = HttpRequest()
-        request.user = self.staff_user
-
-        activate_access_by_payment(self.model_admin, request, MonthlyAccessStatus.objects.filter(pk=access.pk))
-
-        access.refresh_from_db()
-        self.assertEqual(access.status, MonthlyAccessStatusType.ACTIVE)
-        self.assertTrue(access.booking_enabled)
-        self.assertEqual(access.activated_by, self.staff_user)
-        audit_log = AuditLog.objects.get(entity_type='MonthlyAccessStatus', entity_id=access.pk, action=AuditAction.STATUS_CHANGE)
-        self.assertEqual(audit_log.actor, self.staff_user)
-        self.assertEqual(audit_log.payload['status'], MonthlyAccessStatusType.ACTIVE)
-        self.assertEqual(
-            self.messages,
-            ['Se activaron 1 accesos mensuales. Sin cambios: 0.'],
-        )
-
-    def test_activate_access_action_synchronizes_global_login_access(self):
-        access = MonthlyAccessStatus.objects.create(
-            student=self.student,
-            month=self.month,
-            status=MonthlyAccessStatusType.PENDING_PAYMENT,
-            booking_enabled=False,
-        )
-        deactivate_student_globally(student=self.student, actor=self.staff_user)
-        request = HttpRequest()
-        request.user = self.staff_user
-
-        activate_access_by_payment(self.model_admin, request, MonthlyAccessStatus.objects.filter(pk=access.pk))
-
-        self.student.refresh_from_db()
-        access.refresh_from_db()
-        self.assertTrue(self.student.is_active)
-        self.assertEqual(access.status, MonthlyAccessStatusType.ACTIVE)
-        self.assertTrue(access.booking_enabled)
-
-    def test_suspend_access_action_uses_monthly_access_use_case_and_records_audit(self):
-        access = MonthlyAccessStatus.objects.create(
-            student=self.student,
-            month=self.month,
-            status=MonthlyAccessStatusType.ACTIVE,
-            booking_enabled=True,
-        )
-        request = HttpRequest()
-        request.user = self.staff_user
-
-        suspend_operational_access(self.model_admin, request, MonthlyAccessStatus.objects.filter(pk=access.pk))
-
-        access.refresh_from_db()
-        self.assertEqual(access.status, MonthlyAccessStatusType.SUSPENDED)
-        self.assertFalse(access.booking_enabled)
-        audit_log = AuditLog.objects.get(entity_type='MonthlyAccessStatus', entity_id=access.pk, action=AuditAction.STATUS_CHANGE)
-        self.assertEqual(audit_log.actor, self.staff_user)
-        self.assertEqual(audit_log.payload['status'], MonthlyAccessStatusType.SUSPENDED)
-        self.assertEqual(
-            self.messages,
-            ['Se suspendieron 1 accesos mensuales. Sin cambios: 0.'],
-        )
-
-
 class RecoveryCreditAdminActionTests(TestCase):
     def setUp(self):
         self.section = Section.objects.get(code='cadillac')
@@ -430,7 +338,7 @@ class AdminPortalViewTests(TestCase):
 
         self.assertEqual(response.status_code, 403)
 
-    def test_staff_can_search_students_and_see_operational_payment_state(self):
+    def test_staff_can_search_students_and_see_account_state(self):
         self.client.force_login(self.staff_user)
 
         response = self.client.get(reverse('admin-student-list'), {'q': 'ada'})
@@ -438,7 +346,8 @@ class AdminPortalViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Ada Lovelace')
         self.assertContains(response, self.section.name)
-        self.assertContains(response, 'Al día')
+        self.assertContains(response, 'Activa')
+        self.assertNotContains(response, 'Pago')
         self.assertNotContains(response, 'Grace Hopper')
 
     def test_staff_can_suspend_and_reactivate_inherited_access_from_the_list(self):
@@ -450,7 +359,7 @@ class AdminPortalViewTests(TestCase):
         with mock.patch('scheduling.views.timezone.localdate', return_value=next_month.replace(day=21)):
             response = self.client.get(reverse('admin-student-list'), {'q': 'ada'})
             self.assertContains(response, 'Suspender acceso')
-            self.assertContains(response, 'Sin definir')
+            self.assertNotContains(response, 'Sin definir')
             self.assertIsNone(self.active_student.get_monthly_access_for(next_month))
 
             self.client.post(toggle_url, {'access_action': 'suspend'})
@@ -489,7 +398,7 @@ class AdminPortalViewTests(TestCase):
         self.assertContains(response, 'Inactivas', count=2)
         self.assertNotContains(response, 'Grace Hopper')
 
-    def test_staff_list_uses_state_specific_monthly_access_ctas(self):
+    def test_staff_list_ignores_legacy_monthly_access_states(self):
         suspended_student = User.objects.create_user(
             email='hedy@example.com',
             password='StudentPass2026!',
@@ -517,10 +426,10 @@ class AdminPortalViewTests(TestCase):
         response = self.client.get(reverse('admin-student-list'))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Suspender acceso')
-        self.assertNotContains(response, 'Registrar pago del mes')
-        self.assertContains(response, 'Reactivar acceso')
-        self.assertContains(response, '>Activar acceso<', count=2)
+        self.assertContains(response, 'Suspender acceso', count=4)
+        self.assertNotContains(response, 'Impaga')
+        self.assertNotContains(response, 'Reactivar acceso')
+        self.assertNotContains(response, '>Activar acceso<')
         self.assertContains(response, 'Ver detalle', count=4)
 
     def test_staff_list_links_to_student_detail(self):
@@ -542,7 +451,7 @@ class AdminPortalViewTests(TestCase):
         self.assertContains(response, self.active_student.email)
         self.assertContains(response, 'Sin teléfono cargado')
         self.assertContains(response, self.section.name)
-        self.assertContains(response, 'Pago del mes')
+        self.assertNotContains(response, 'Pago del mes')
         self.assertContains(response, 'Volver al listado')
         self.assertContains(response, 'Agregar recuperacion')
         self.assertContains(response, '1 disponible')
@@ -3962,6 +3871,7 @@ class AdminPortalViewTests(TestCase):
             last_name='Johnson',
             primary_section=self.section,
             must_change_password=False,
+            is_active=False,
         )
         self.client.force_login(self.staff_user)
 
@@ -4006,7 +3916,9 @@ class AdminPortalViewTests(TestCase):
         self.assertTrue(self.active_student.is_active)
         self.assertContains(response, 'Se activo el acceso operativo de Ada Lovelace')
 
-    def test_staff_can_activate_pending_access_and_load_fixed_bookings_without_recording_payment(self):
+    def test_staff_can_reactivate_account_and_load_fixed_bookings(self):
+        self.pending_student.is_active = False
+        self.pending_student.save(update_fields=['is_active'])
         session = self.other_upcoming_session
         slot = WeeklyClassSlot.objects.create(
             section=session.section,
@@ -4035,40 +3947,6 @@ class AdminPortalViewTests(TestCase):
         ).exists())
         self.assertContains(response, 'Suspender acceso')
         self.assertNotContains(response, 'Registrar pago del mes')
-
-    def test_staff_can_mark_student_paid_and_activate_access(self):
-        self.client.force_login(self.staff_user)
-
-        response = self.client.post(
-            reverse('admin-mark-student-paid', args=[self.pending_student.pk]),
-            {'q': 'grace'},
-            follow=True,
-        )
-
-        access = self.pending_student.get_monthly_access_for(self.current_month)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(access.status, MonthlyAccessStatusType.ACTIVE)
-        self.assertTrue(access.booking_enabled)
-        self.assertEqual(access.activated_by, self.staff_user)
-        audit_log = AuditLog.objects.get(entity_type='MonthlyAccessStatus', entity_id=access.pk, action=AuditAction.STATUS_CHANGE)
-        self.assertEqual(audit_log.actor, self.staff_user)
-        self.assertEqual(audit_log.payload['status'], MonthlyAccessStatusType.ACTIVE)
-        self.assertContains(response, 'Se registró el pago de Grace Hopper y el acceso quedó activo')
-
-    def test_staff_can_record_payment_for_a_student_who_already_has_access(self):
-        access = self.active_student.get_monthly_access_for(self.current_month)
-        access.activated_at = None
-        access.save(update_fields=['activated_at'])
-        self.client.force_login(self.staff_user)
-
-        response = self.client.get(reverse('admin-student-list'), {'q': 'ada'})
-        self.assertNotContains(response, 'Registrar pago del mes')
-        self.assertContains(response, 'Suspender acceso')
-        self.client.post(reverse('admin-mark-student-paid', args=[self.active_student.pk]))
-
-        access.refresh_from_db()
-        self.assertIsNotNone(access.activated_at)
-        self.assertEqual(access.activated_by, self.staff_user)
 
     def test_admin_class_agenda_requires_login(self):
         response = self.client.get(reverse('admin-class-agenda'))

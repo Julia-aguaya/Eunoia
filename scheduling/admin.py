@@ -20,7 +20,6 @@ from .models import (
     ClassSession,
     FixedBookingCapacityConflict,
     HolidayClosure,
-    MonthlyAccessStatus,
     RecoveryCredit,
     RecoveryCreditSource,
     RecoveryCreditStatus,
@@ -30,7 +29,6 @@ from .models import (
     WeeklyClassSlot,
 )
 from .use_cases import (
-    activate_student_monthly_access,
     apply_holiday_closure,
     create_booking,
     grant_manual_recovery_credit,
@@ -38,7 +36,6 @@ from .use_cases import (
     mark_booking_no_show,
     deactivate_student_globally,
     reactivate_student_globally,
-    suspend_student_monthly_access,
 )
 
 
@@ -227,52 +224,6 @@ class RecoveryCreditAdminForm(forms.ModelForm):
             credit.save(update_fields=['origin_session', 'updated_at'])
         self.instance = credit
         return credit
-
-
-@admin.action(description='Activar acceso mensual por pago')
-def activate_access_by_payment(modeladmin, request, queryset):
-    updated = 0
-    skipped = 0
-    for access in queryset:
-        change = activate_student_monthly_access(
-            student=access.student,
-            actor=request.user,
-            month=access.month,
-            record_audit=True,
-            synchronize_global_auth=True,
-        )
-        if change.changed:
-            updated += 1
-        else:
-            skipped += 1
-
-    modeladmin.message_user(
-        request,
-        f'Se activaron {updated} accesos mensuales. Sin cambios: {skipped}.',
-    )
-
-
-@admin.action(description='Suspender acceso operativo mensual')
-def suspend_operational_access(modeladmin, request, queryset):
-    updated = 0
-    skipped = 0
-    for access in queryset:
-        change = suspend_student_monthly_access(
-            student=access.student,
-            actor=request.user,
-            month=access.month,
-            record_audit=True,
-            synchronize_global_auth=True,
-        )
-        if change.changed:
-            updated += 1
-        else:
-            skipped += 1
-
-    modeladmin.message_user(
-        request,
-        f'Se suspendieron {updated} accesos mensuales. Sin cambios: {skipped}.',
-    )
 
 
 @admin.action(description='Expirar recuperaciones vencidas')
@@ -577,17 +528,6 @@ class HolidayClosureAdmin(admin.ModelAdmin):
                 f'{result["existing_credits"]} recuperaciones ya existentes.'
             ),
         )
-
-
-@admin.register(MonthlyAccessStatus)
-class MonthlyAccessStatusAdmin(admin.ModelAdmin):
-    list_display = ('student', 'month', 'status', 'booking_enabled', 'activated_at', 'deactivated_at', 'activated_by')
-    list_filter = ('status', 'booking_enabled', 'month')
-    search_fields = ('student__email', 'student__first_name', 'student__last_name', 'notes')
-    autocomplete_fields = ('student', 'activated_by')
-    list_select_related = ('student', 'activated_by')
-    date_hierarchy = 'month'
-    actions = (activate_access_by_payment, suspend_operational_access)
 
 
 @admin.register(AuditLog)

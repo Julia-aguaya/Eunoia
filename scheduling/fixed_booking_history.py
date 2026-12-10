@@ -361,13 +361,6 @@ def fixed_booking_context_is_eligible_locked(
         return False
 
     target_month = normalize_month_start(session.date)
-    access = max(
-        (access for access in locked_accesses if access.month <= target_month),
-        key=lambda access: access.month,
-        default=None,
-    )
-    if access is None or not access.grants_operational_booking_access():
-        return False
     if locked_plan is None:
         return False
     if (

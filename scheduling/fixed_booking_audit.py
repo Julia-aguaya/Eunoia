@@ -12,7 +12,6 @@ from .models import (
     Booking,
     BookingStatus,
     ClassSession,
-    MonthlyAccessStatus,
     MonthlyAccessStatusType,
     RecoveryCredit,
     RecoveryCreditSource,
@@ -90,7 +89,7 @@ def audit_expected_fixed_bookings(*, start_date, end_date):
 
     An expected pair requires the effective plan for that section, an active and
     effective plan slot matching section/day/time, and active operational
-    access on the session date.
+    access through the student's active account.
     """
     sessions = list(
         ClassSession.objects.select_related('section')
@@ -100,24 +99,22 @@ def audit_expected_fixed_bookings(*, start_date, end_date):
     if not sessions:
         return
 
-    months = {normalize_month_start(session.date) for session in sessions}
-    active_accesses = MonthlyAccessStatus.objects.select_related('student').filter(
-        status=MonthlyAccessStatusType.ACTIVE,
-        booking_enabled=True,
-        student__is_active=True,
-    ).order_by('student_id')
-    students_by_month = {month: list(active_accesses.effective_for(month)) for month in months}
-    student_ids = {access.student_id for accesses in students_by_month.values() for access in accesses}
     plans = (
-        StudentMonthlyPlan.objects.filter(student_id__in=student_ids, month__lte=max(months), is_active=True)
+        StudentMonthlyPlan.objects.filter(
+            student__is_active=True,
+            section_id__in={session.section_id for session in sessions},
+            month__lte=normalize_month_start(end_date),
+            is_active=True,
+        )
         .select_related('student', 'section')
         .prefetch_related(Prefetch('plan_slots', queryset=StudentMonthlyPlanSlot.objects.select_related('weekly_class_slot')))
         .order_by('student_id', 'section_id', '-month', '-id')
     )
-    effective_plans = {}
+    plans_by_section = defaultdict(lambda: defaultdict(list))
+    student_ids = set()
     for plan in plans:
-        key = (plan.student_id, plan.section_id)
-        effective_plans.setdefault(key, []).append(plan)
+        plans_by_section[plan.section_id][plan.student_id].append(plan)
+        student_ids.add(plan.student_id)
 
     bookings_by_pair = defaultdict(list)
     for booking in Booking.objects.filter(session__in=sessions, student_id__in=student_ids).select_related('student').order_by('id'):
@@ -131,16 +128,16 @@ def audit_expected_fixed_bookings(*, start_date, end_date):
         credits_by_student_session[(credit.student_id, credit.origin_session_id)].append(credit)
 
     for session in sessions:
-        for access in students_by_month[normalize_month_start(session.date)]:
-            plans_for_section = effective_plans.get((access.student_id, session.section_id), ())
-            target_month = normalize_month_start(session.date)
+        target_month = normalize_month_start(session.date)
+        for student_id, student_plans in plans_by_section[session.section_id].items():
+            student = student_plans[0].student
             plan = next((
-                item for item in plans_for_section
+                item for item in student_plans
                 if item.month <= target_month
                 and (
-                    access.student.monthly_plan_reset_from is None
-                    or target_month < access.student.monthly_plan_reset_from
-                    or item.month >= access.student.monthly_plan_reset_from
+                    student.monthly_plan_reset_from is None
+                    or target_month < student.monthly_plan_reset_from
+                    or item.month >= student.monthly_plan_reset_from
                 )
             ), None)
             if plan is None:
@@ -155,20 +152,20 @@ def audit_expected_fixed_bookings(*, start_date, end_date):
             if matching_slot is None:
                 continue
             booking, classification, recovery_credit_id = classify_bookings(
-                bookings_by_pair[(access.student_id, session.id)], credits_by_student_session,
+                bookings_by_pair[(student_id, session.id)], credits_by_student_session,
             )
             yield {
-                'student_id': access.student_id,
-                'nombre': access.student.get_full_name(),
-                'email': access.student.email,
+                'student_id': student_id,
+                'nombre': student.get_full_name(),
+                'email': student.email,
                 'plan_id': plan.id,
                 'slot_id': matching_slot.id,
                 'session_id': session.id,
                 'fecha': session.date.isoformat(),
                 'section': session.section.code,
                 'hora': session.start_time.strftime('%H:%M'),
-                'access_status': access.status,
-                'booking_enabled': access.booking_enabled,
+                'access_status': MonthlyAccessStatusType.ACTIVE,
+                'booking_enabled': True,
                 'booking_id': booking.id if booking else None,
                 'booking_status': booking.status if booking else None,
                 'booking_source': booking.source if booking else None,

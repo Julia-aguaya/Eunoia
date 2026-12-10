@@ -966,15 +966,16 @@ class StudentPortalViewTests(TestCase):
             )
         )
 
-    def test_agenda_blocks_actions_when_operational_access_is_not_available(self):
+    def test_agenda_allows_active_students_with_legacy_pending_payment(self):
         access = self.student.get_monthly_access_for(self.today)
         access.mark_pending_payment()
 
         response = self.get_portal_page(reverse('agenda'))
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context['operational_status']['title'], 'Impaga')
-        self.assertEqual(response.context['operational_status']['can_operate'], False)
+        self.assertEqual(response.context['operational_status']['title'], 'Activa')
+        self.assertTrue(response.context['operational_status']['can_operate'])
+        self.assertNotContains(response, 'Impaga')
         self.assertContains(response, 'Tus clases confirmadas')
 
     def test_agenda_shows_operational_states_for_capacity_and_existing_booking(self):
@@ -1223,26 +1224,25 @@ class StudentPortalViewTests(TestCase):
             [monday_session.id, wednesday_session.id],
         )
 
-    def test_dashboard_highlights_blocked_operational_state(self):
+    def test_dashboard_ignores_legacy_monthly_suspension_for_an_active_account(self):
         access = self.student.get_monthly_access_for(self.today)
         access.suspend_operational_access()
 
         response = self.get_portal_page(reverse('dashboard'))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Suspendida')
-        self.assertContains(response, 'Sin reservas por ahora')
+        self.assertEqual(response.context['operational_status']['title'], 'Activa')
+        self.assertNotContains(response, 'Sin reservas por ahora')
         self.assertContains(response, 'Agenda')
 
-    def test_my_bookings_explains_operational_blocking(self):
-        access = self.student.get_monthly_access_for(self.today)
-        access.mark_pending_payment()
+    def test_recoveries_portal_stays_open_with_legacy_pending_payment(self):
+        self.student.get_monthly_access_for(self.today).mark_pending_payment()
 
         response = self.get_portal_page(reverse('my-bookings'))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Este mes no podés reservar ni cancelar desde el portal')
-        self.assertContains(response, 'Tus turnos activos siguen visibles para seguimiento')
+        self.assertTrue(response.context['operational_status']['can_operate'])
+        self.assertNotContains(response, 'Impaga')
 
 class WebBookingFlowTests(TestCase):
     def setUp(self):
@@ -1436,16 +1436,15 @@ class WebBookingFlowTests(TestCase):
         self.assertTrue(Booking.objects.filter(session=session, student=self.student, status=BookingStatus.BOOKED).exists())
         self.assertContains(response, 'Ya tenés una reserva activa para esta clase.')
 
-    def test_student_without_operational_access_sees_clear_error(self):
+    def test_student_can_book_with_legacy_pending_payment(self):
         session = self.create_session()
-        access = self.student.get_monthly_access_for(session.date)
-        access.suspend_operational_access()
+        self.student.get_monthly_access_for(session.date).mark_pending_payment()
 
         response = self.post_booking(session)
 
         self.assertEqual(response.status_code, 200)
-        self.assertFalse(Booking.objects.filter(session=session, student=self.student).exists())
-        self.assertContains(response, 'Este mes no podés reservar esta clase desde el portal.')
+        self.assertTrue(Booking.objects.filter(session=session, student=self.student, status=BookingStatus.BOOKED).exists())
+        self.assertNotContains(response, 'Impaga')
 
     def test_student_cannot_book_session_from_another_activity(self):
         session = self.create_session(section=self.other_section)
@@ -1685,10 +1684,11 @@ class BookingReservationTests(TestCase):
         self.assertEqual(booking.status, BookingStatus.BOOKED)
         self.assertEqual(Booking.objects.count(), 1)
 
-    def test_booking_requires_active_monthly_operational_access(self):
-        self.access.suspend_operational_access()
+    def test_booking_requires_an_active_account(self):
+        self.student.is_active = False
+        self.student.save(update_fields=['is_active'])
 
-        with self.assertRaisesMessage(ValidationError, 'active monthly operational access'):
+        with self.assertRaisesMessage(ValidationError, 'Inactive students cannot hold active bookings'):
             Booking.objects.create_booking(session=self.session, student=self.student)
 
     def test_booking_requires_same_primary_section(self):
@@ -2329,7 +2329,7 @@ class BookingMoveLifecycleTests(TestCase):
         with self.assertRaisesMessage(ValidationError, 'already has an active booking'):
             booking.move_to_session(target_session=duplicate_session)
 
-    def test_move_to_session_rejects_explicit_suspension_for_target_month(self):
+    def test_move_to_session_ignores_legacy_monthly_suspension(self):
         original_session = self.create_session(target_date=date(2026, 6, 10), start_hour=9)
         target_session = self.create_session(target_date=date(2026, 7, 12), start_hour=10)
         self.grant_access(self.student, original_session.date)
@@ -2340,8 +2340,8 @@ class BookingMoveLifecycleTests(TestCase):
         )
         booking = Booking.objects.create_booking(session=original_session, student=self.student)
 
-        with self.assertRaisesMessage(ValidationError, 'active monthly operational access'):
-            booking.move_to_session(target_session=target_session)
+        moved_booking = booking.move_to_session(target_session=target_session)
+        self.assertEqual(moved_booking.session, target_session)
 
     def test_move_to_session_allows_cross_month_access_without_new_month_record(self):
         original_session = self.create_session(target_date=date(2026, 6, 27), start_hour=9)

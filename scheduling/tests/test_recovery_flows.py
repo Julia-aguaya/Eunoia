@@ -597,7 +597,7 @@ class WebRecoveryFlowTests(TestCase):
             dashboard_response = self.client.get(reverse('dashboard'))
         self.assertContains(dashboard_response, '1 aplicadas')
 
-    def test_student_can_use_recovery_after_day_ten_without_new_month_access(self):
+    def test_student_can_find_and_use_recovery_after_day_ten_with_legacy_pending_status(self):
         fixed_now = timezone.make_aware(datetime(2026, 7, 11, 12, 0))
         today = fixed_now.date()
         self.fixed_now = fixed_now
@@ -612,7 +612,17 @@ class WebRecoveryFlowTests(TestCase):
         origin_session = self.create_session_on(today, start_hour=8)
         target_session = self.create_session_on(date(2026, 7, 15), start_hour=12)
         credit = self.create_available_credit(origin_session=origin_session, expires_at=today + timedelta(days=30))
-        MonthlyAccessStatus.objects.filter(student=self.student, month=date(2026, 7, 1)).delete()
+        MonthlyAccessStatus.objects.create(
+            student=self.student, month=date(2026, 7, 1), status=MonthlyAccessStatusType.PENDING_PAYMENT,
+        )
+
+        with patch('scheduling.views.timezone.now', return_value=self.fixed_now), patch(
+            'scheduling.views.timezone.localdate', return_value=self.today,
+        ):
+            availability = self.client.get(
+                reverse('use-recovery', args=[credit.pk]), {'date': target_session.date.isoformat()},
+            )
+        self.assertEqual([card['session'].pk for card in availability.context['recovery_session_cards']], [target_session.pk])
 
         response = self.post_recovery_booking(target_session, credit)
 

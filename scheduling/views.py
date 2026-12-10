@@ -45,8 +45,6 @@ from .models import (
     ClassSession,
     HolidayClosure,
     LateCancellationConfirmationRequired,
-    MonthlyAccessStatus,
-    MonthlyAccessStatusType,
     RecoveryCredit,
     RecoveryCreditSource,
     RecoveryCreditStatus,
@@ -63,7 +61,6 @@ from .models import (
     strip_legacy_userselections_notes,
 )
 from .use_cases import (
-    activate_student_monthly_access,
     apply_holiday_closure,
     cancel_class_session,
     cancel_booking,
@@ -113,7 +110,6 @@ BOOKING_ERROR_MESSAGES = {
     'Student can only reserve sessions in their primary section.': 'Esta clase corresponde a otra actividad. Solo podés reservar dentro de tu actividad principal.',
     'Student must have an assigned activity before reserving.': 'Todavía no tenés una actividad configurada. Escribinos para habilitar tu agenda.',
     'Student can only reserve sessions in their assigned activities.': 'Esta clase corresponde a otra actividad. Solo podés reservar dentro de tus actividades asignadas.',
-    'Student must have active monthly operational access for this session month.': 'Este mes no podés reservar esta clase desde el portal.',
     'This session is closed and cannot be booked.': 'Esta clase ya esta cerrada y no acepta nuevas reservas.',
     'This session has reached its capacity.': 'No quedan cupos disponibles para esta clase.',
     'Student already has an active booking for this session.': 'Ya tenés una reserva activa para esta clase.',
@@ -199,7 +195,6 @@ STAFF_PORTAL_URL_NAMES = {
     'admin-update-student-monthly-plan',
     'admin-grant-manual-recovery',
     'admin-expire-recovery-credit',
-    'admin-mark-student-paid',
     'admin-toggle-student-access',
 }
 
@@ -246,65 +241,11 @@ def _get_post_login_redirect_url(*, user, next_url=''):
     return next_url or _get_default_portal_url(user)
 
 
-def _build_admin_status_badges(access, *, student_active, month):
-    if not student_active:
-        return {
-            'operational_label': 'Bloqueado',
-            'operational_tone': 'danger',
-            'payment_label': 'Al día' if access and access.month == month and access.activated_at else 'Sin definir',
-            'payment_tone': 'muted',
-            'action_label': 'Reactivar acceso',
-            'is_active': False,
-            'summary_key': 'suspended',
-            'filter_key': 'pending',
-        }
-
-    if access is None:
-        return {
-            'operational_label': 'Sin estado cargado',
-            'operational_tone': 'muted',
-            'payment_label': 'Sin definir',
-            'payment_tone': 'muted',
-            'action_label': 'Activar acceso',
-            'is_active': False,
-            'summary_key': 'missing',
-            'filter_key': 'pending',
-        }
-
-    if access.grants_operational_booking_access():
-        payment_recorded = access.month == month and access.activated_at is not None
-        return {
-            'operational_label': 'Activo',
-            'operational_tone': 'success',
-            'payment_label': 'Al día' if payment_recorded else 'Sin definir',
-            'payment_tone': 'success' if payment_recorded else 'muted',
-            'action_label': 'Suspender acceso',
-            'is_active': True,
-            'summary_key': 'active',
-            'filter_key': 'active',
-        }
-
-    if access.status == MonthlyAccessStatusType.PENDING_PAYMENT:
-        return {
-            'operational_label': 'Pendiente',
-            'operational_tone': 'warning',
-            'payment_label': 'Impaga',
-            'payment_tone': 'danger',
-            'action_label': 'Activar acceso',
-            'is_active': False,
-            'summary_key': 'pending',
-            'filter_key': 'pending',
-        }
-
+def _build_admin_status_badges(student):
     return {
-        'operational_label': 'Bloqueado',
-        'operational_tone': 'danger',
-        'payment_label': 'Al día',
-        'payment_tone': 'success',
-        'action_label': 'Reactivar acceso',
-        'is_active': False,
-        'summary_key': 'suspended',
-        'filter_key': 'pending',
+        'operational_label': 'Activa' if student.is_active else 'Inactiva',
+        'operational_tone': 'success' if student.is_active else 'danger',
+        'action_label': 'Suspender acceso' if student.is_active else 'Reactivar acceso',
     }
 
 
@@ -400,17 +341,15 @@ def _join_labels_with_y(labels):
     return f"{', '.join(labels[:-1])} y {labels[-1]}"
 
 
-def _build_admin_student_row(student, access, *, query='', target_date=None):
+def _build_admin_student_row(student, *, query='', target_date=None):
     activity_date = target_date or timezone.localdate()
-    badges = _build_admin_status_badges(access, student_active=student.is_active, month=normalize_month_start(activity_date))
     initials = ''.join(part[0] for part in [student.first_name, student.last_name] if part).upper()[:2] or student.email[:2].upper()
     return {
         'student': student,
-        'current_access': access,
         'section_name': _get_student_activity_label(student, target_date=activity_date),
         'detail_url': _build_admin_student_detail_url(student.pk, query=query),
         'initials': initials,
-        **badges,
+        **_build_admin_status_badges(student),
     }
 
 
@@ -421,11 +360,6 @@ def _get_admin_students_context(*, query='', status_filter='all'):
         User.objects.filter(role=UserRole.STUDENT, is_active=(status_filter != 'inactive'))
         .select_related('primary_section')
         .prefetch_related(
-            Prefetch(
-                'monthly_access_statuses',
-                queryset=MonthlyAccessStatus.objects.effective_for(current_month),
-                to_attr='effective_month_accesses',
-            ),
             Prefetch(
                 'monthly_plans',
                 queryset=(
@@ -442,31 +376,15 @@ def _get_admin_students_context(*, query='', status_filter='all'):
     if query:
         students_qs = students_qs.filter(Q(first_name__icontains=query) | Q(last_name__icontains=query) | Q(email__icontains=query))
 
-    students = list(students_qs.order_by('last_name', 'first_name', 'email'))
-    rows = []
-    summary = {
-        'active': 0,
-        'pending': 0,
-        'suspended': 0,
-        'missing': 0,
-        'impaga': 0,
-    }
-
-    for student in students:
-        access = student.effective_month_accesses[0] if student.effective_month_accesses else None
-        row = _build_admin_student_row(student, access, query=query, target_date=current_month)
-        summary[row['summary_key']] += 1
-        if row['payment_label'] == 'Impaga':
-            summary['impaga'] += 1
-        rows.append(row)
-
     return {
-        'admin_students': rows,
+        'admin_students': [
+            _build_admin_student_row(student, query=query, target_date=current_month)
+            for student in students_qs.order_by('last_name', 'first_name', 'email')
+        ],
         'admin_query': query,
         'admin_status_filter': status_filter,
         'admin_current_month': current_month,
         'admin_current_month_label': current_month.strftime('%m/%Y'),
-        'admin_summary': summary,
     }
 
 
@@ -729,10 +647,6 @@ def _get_admin_student_detail_context(student, *, query='', month=None, section=
     current_monthly_plans = student.get_effective_monthly_plans_for(selected_month)
     activity_section = _get_student_activity_section(student, target_date=selected_month)
     activity_label = _get_student_activity_label(student, target_date=selected_month)
-    effective_access = student.get_operational_monthly_access_for(today) if current_access is None else current_access
-    status_badges = _build_admin_status_badges(
-        effective_access, student_active=student.is_active, month=normalize_month_start(today),
-    )
     relevant_credits = list(
         student.recovery_credits.select_related('section', 'origin_session')
         .exclude(status__in=[RecoveryCreditStatus.REVOKED, RecoveryCreditStatus.USED])
@@ -825,59 +739,32 @@ def _get_admin_student_detail_context(student, *, query='', month=None, section=
         },
         'admin_detail_manual_recovery_form': manual_recovery_form or StaffManualRecoveryCreditForm(student=student),
         'admin_detail_monthly_plan_form': resolved_monthly_plan_form,
-        **status_badges,
+        **_build_admin_status_badges(student),
     }
 
 
 def _build_operational_status(user, target_date):
-    access = user.get_operational_monthly_access_for(target_date)
-    effective_section = user.get_effective_portal_section_for(target_date)
-
-    if effective_section is None:
+    if not user.is_active:
         return {
-            'title': 'Falta activar tu cuenta',
-            'message': 'Todavía no vemos tu actividad principal en la cuenta. Escribinos y lo resolvemos para que puedas usar el portal con normalidad.',
-            'tone': 'warning',
-            'can_operate': False,
-        }
-
-    if access is None:
-        return {
-            'title': 'Estamos revisando este mes',
-            'message': 'Todavía no confirmamos tu estado de este mes. Si querés revisarlo, escribinos y te ayudamos.',
-            'tone': 'warning',
-            'can_operate': False,
-        }
-
-    if access.grants_operational_booking_access():
-        return {
-            'title': 'Activa',
-            'message': 'Este mes podés ver horarios, reservar y gestionar tus turnos desde el portal.',
-            'tone': 'success',
-            'can_operate': True,
-        }
-
-    if access.status == MonthlyAccessStatusType.PENDING_PAYMENT:
-        return {
-            'title': 'Impaga',
-            'message': 'Tu cuenta está creada, pero todavía no está habilitada para reservar hasta validar la cuenta.',
+            'title': 'Inactiva',
+            'message': 'Contactá al estudio para reactivar tu acceso.',
             'tone': 'danger',
             'can_operate': False,
         }
 
-    if access.status == MonthlyAccessStatusType.SUSPENDED:
+    if user.get_effective_portal_section_for(target_date) is None:
         return {
-            'title': 'Suspendida',
-            'message': 'Este mes no podés reservar ni mover turnos desde el portal. Si necesitás ayuda, escribinos.',
-            'tone': 'danger',
+            'title': 'Sin actividad asignada',
+            'message': 'Contactá al estudio para que te asignen una actividad.',
+            'tone': 'warning',
             'can_operate': False,
         }
 
     return {
-        'title': 'Portal pausado',
-        'message': 'Por ahora este mes no permite hacer cambios desde el portal.',
-        'tone': 'warning',
-        'can_operate': False,
+        'title': 'Activa',
+        'message': 'Podés ver horarios, reservar y gestionar tus turnos desde el portal.',
+        'tone': 'success',
+        'can_operate': True,
     }
 
 
@@ -2038,21 +1925,6 @@ def _build_bulk_recovery_session_actions(*, user, sessions, recovery_credits, no
     for booking in Booking.objects.filter(session_id__in=session_ids, student=user).only('session_id', 'status'):
         user_bookings_by_session.setdefault(booking.session_id, []).append(booking)
 
-    months = {normalize_month_start(session.date) for session in sessions}
-    accesses = {
-        access.month: access
-        for access in MonthlyAccessStatus.objects.filter(student=user, month__in=months).only(
-            'month', 'status', 'booking_enabled',
-        )
-    }
-    previous_months = {(month - timedelta(days=1)).replace(day=1) for month in months}
-    previous_accesses = {
-        access.month: access
-        for access in MonthlyAccessStatus.objects.filter(student=user, month__in=previous_months).only(
-            'month', 'status', 'booking_enabled',
-        )
-    }
-
     actions = {}
     for session in sessions:
         if not any(credit.is_session_compatible(session) for credit in recovery_credits):
@@ -2068,14 +1940,10 @@ def _build_bulk_recovery_session_actions(*, user, sessions, recovery_credits, no
                 'message': 'Esta clase está cerrada y no admite reservas.', 'tone': 'blocked', 'state': 'blocked',
             }
             continue
-        month = normalize_month_start(session.date)
-        access = accesses.get(month)
-        if access is None and session.date.day <= 10:
-            access = previous_accesses.get((month - timedelta(days=1)).replace(day=1))
-        if not user.is_active or access is None or not access.grants_operational_booking_access():
+        if not user.is_active:
             actions[session.pk] = {
                 'can_book': False, 'label': 'No disponible para esta recuperación',
-                'message': 'Este mes no podés reservar esta clase desde el portal.', 'tone': 'blocked', 'state': 'paused',
+                'message': 'Tu cuenta está inactiva.', 'tone': 'blocked', 'state': 'paused',
             }
             continue
         if any(booking.status == BookingStatus.BOOKED for booking in user_bookings_by_session.get(session.pk, ())):
@@ -2209,9 +2077,6 @@ def _build_session_action(*, user, session, recovery_credit=None):
         elif message == 'No quedan cupos disponibles para esta clase.':
             label = 'Cupo completo'
             state = 'full'
-        elif recovery_credit is None and message == 'Este mes no podés reservar esta clase desde el portal.':
-            label = 'Agenda cerrada este mes'
-            state = 'paused'
         else:
             label = 'No disponible para reservar' if recovery_credit is None else 'No disponible para esta recuperación'
             state = 'blocked'
@@ -2360,7 +2225,7 @@ def register_view(request):
         login(request, user)
         messages.success(
             request,
-            'Tu cuenta quedó creada. Tu actividad ya está registrada y el acceso se habilita cuando el pago esté validado.',
+            'Tu cuenta está activa y tu actividad ya está registrada.',
         )
         return redirect('dashboard')
 
@@ -3147,34 +3012,6 @@ def admin_expire_recovery_credit_view(request, student_id, recovery_credit_id):
         else:
             messages.success(request, 'La recuperacion ya estaba vencida.')
 
-    return redirect(redirect_url)
-
-
-@staff_required
-def admin_mark_student_paid_view(request, student_id):
-    if request.method != 'POST':
-        return redirect('admin-student-list')
-
-    query = request.POST.get('q', '').strip()
-    redirect_url = _get_safe_redirect_url(request, default_name='admin-student-list')
-    if redirect_url == reverse('admin-student-list') and query:
-        redirect_url = _build_admin_redirect_url(query=query)
-
-    student = get_object_or_404(User.objects.select_related('primary_section'), pk=student_id, role=UserRole.STUDENT)
-    current_month = normalize_month_start(timezone.localdate())
-    change = activate_student_monthly_access(
-        student=student,
-        actor=request.user,
-        month=current_month,
-        record_audit=True,
-        synchronize_global_auth=True,
-        record_payment=True,
-    )
-
-    messages.success(
-        request,
-        f'Se registró el pago de {student.get_full_name() or student.email} y el acceso quedó activo para {change.access.month:%m/%Y}.',
-    )
     return redirect(redirect_url)
 
 

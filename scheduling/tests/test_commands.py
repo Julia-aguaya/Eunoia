@@ -319,7 +319,7 @@ class RolloverMonthlyAccessStatusesCommandTests(TestCase):
         self.assertFalse(target_access.booking_enabled)
         self.assertIn('accesses created=0; existing accesses=1', out.getvalue())
 
-    def test_command_preserves_prior_suspension_even_when_login_is_active(self):
+    def test_legacy_rollover_does_not_gate_fixed_bookings(self):
         august_access = self.student.get_monthly_access_for(date(2026, 8, 1))
         august_access.suspend_operational_access()
 
@@ -329,7 +329,7 @@ class RolloverMonthlyAccessStatusesCommandTests(TestCase):
 
         session = ClassSession.objects.get(date=date(2026, 9, 1), start_time=time(9, 0))
         self.assertIsNone(self.student.get_monthly_access_for(session.date))
-        self.assertFalse(Booking.objects.filter(session=session, student=self.student).exists())
+        self.assertTrue(Booking.objects.filter(session=session, student=self.student).exists())
         self.assertIn('students with an existing operational block=1', out.getvalue())
 
     def test_command_skips_globally_deactivated_student(self):

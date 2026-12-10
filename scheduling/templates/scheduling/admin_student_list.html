@@ -305,7 +305,7 @@
 {% endblock %}
 
 {% block hero_title %}Panel de alumnas{% endblock %}
-{% block hero_copy %}Buscá alumnas, revisá su estado y registrá pagos del mes.{% endblock %}
+{% block hero_copy %}Buscá alumnas y administrá su acceso.{% endblock %}
 
 {% block hero_metrics %}{% endblock %}
 
@@ -381,10 +381,6 @@
                                     <strong>Acceso</strong>
                                     <span class="status-badge {{ row.operational_tone }}">{{ row.operational_label }}</span>
                                 </div>
-                                <div class="status-pair">
-                                    <strong>Pago</strong>
-                                    <span class="status-badge {{ row.payment_tone }}">{{ row.payment_label }}</span>
-                                </div>
                             </div>
                         </div>
 
@@ -393,7 +389,7 @@
                                 {% csrf_token %}
                                 <input type="hidden" name="q" value="{{ admin_query }}">
                                 <input type="hidden" name="next" value="{% url 'admin-student-list' %}{% if admin_status_filter != 'all' or admin_query %}?{% if admin_status_filter != 'all' %}status={{ admin_status_filter|urlencode }}{% endif %}{% if admin_status_filter != 'all' and admin_query %}&{% endif %}{% if admin_query %}q={{ admin_query|urlencode }}{% endif %}{% endif %}">
-                                <button type="submit" name="access_action" value="{% if row.is_active %}suspend{% else %}activate{% endif %}" class="action-button">{{ row.action_label }}</button>
+                                <button type="submit" name="access_action" value="{% if row.student.is_active %}suspend{% else %}activate{% endif %}" class="action-button">{{ row.action_label }}</button>
                             </form>
 
                             <a href="{{ row.detail_url }}" class="button-secondary">Ver detalle</a>

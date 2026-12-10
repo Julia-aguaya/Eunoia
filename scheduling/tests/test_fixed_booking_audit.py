@@ -79,4 +79,7 @@ class FixedBookingAuditTests(TestCase):
             month=date(2026, 7, 1),
             status=MonthlyAccessStatusType.SUSPENDED,
         )
+        self.assertEqual(len(list(audit_expected_fixed_bookings(**audit_range))), 1)
+        self.student.is_active = False
+        self.student.save(update_fields=['is_active'])
         self.assertEqual(list(audit_expected_fixed_bookings(**audit_range)), [])

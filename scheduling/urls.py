@@ -12,7 +12,6 @@ from .views import (
     admin_student_detail_view,
     admin_expire_recovery_credit_view,
     admin_grant_manual_recovery_view,
-    admin_mark_student_paid_view,
     admin_remove_class_session_makeup_booking_view,
     admin_student_list_view,
     admin_toggle_student_access_view,
@@ -66,11 +65,6 @@ urlpatterns = [
         'staff/alumnas/<int:student_id>/recuperaciones/<int:recovery_credit_id>/expire/',
         admin_expire_recovery_credit_view,
         name='admin-expire-recovery-credit',
-    ),
-    path(
-        'staff/alumnas/<int:student_id>/mark-paid/',
-        admin_mark_student_paid_view,
-        name='admin-mark-student-paid',
     ),
     path(
         'staff/alumnas/<int:student_id>/toggle-access/',

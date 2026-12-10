@@ -216,20 +216,19 @@ class MonthlyAccessStatusModelTests(TestCase):
             first_name='Ada',
             last_name='Lovelace',
         )
-        june_access = MonthlyAccessStatus.objects.create(
+        MonthlyAccessStatus.objects.create(
             student=student,
             month=date(2026, 6, 1),
             status=MonthlyAccessStatusType.ACTIVE,
             booking_enabled=True,
         )
 
-        self.assertEqual(student.get_operational_monthly_access_for(date(2026, 7, 1)), june_access)
         self.assertTrue(student.has_operational_booking_access_for(date(2026, 7, 10)))
         self.assertTrue(student.has_operational_booking_access_for(date(2026, 7, 31)))
-        self.assertEqual(student.get_operational_monthly_access_for(date(2027, 1, 15)), june_access)
+        self.assertTrue(student.has_operational_booking_access_for(date(2027, 1, 15)))
         self.assertIsNone(student.get_monthly_access_for(date(2027, 1, 15)))
 
-    def test_operational_access_does_not_fall_back_when_current_month_is_explicitly_blocked(self):
+    def test_operational_access_ignores_legacy_payment_state(self):
         student = User.objects.create_user(
             email='cross-month-blocked@example.com',
             password='secret123',
@@ -242,17 +241,15 @@ class MonthlyAccessStatusModelTests(TestCase):
             status=MonthlyAccessStatusType.ACTIVE,
             booking_enabled=True,
         )
-        july_access = MonthlyAccessStatus.objects.create(
+        MonthlyAccessStatus.objects.create(
             student=student,
             month=date(2026, 7, 1),
             status=MonthlyAccessStatusType.PENDING_PAYMENT,
             booking_enabled=False,
         )
 
-        self.assertEqual(student.get_operational_monthly_access_for(date(2026, 7, 1)), july_access)
-        self.assertFalse(student.has_operational_booking_access_for(date(2026, 7, 1)))
-        self.assertEqual(student.get_operational_monthly_access_for(date(2026, 9, 1)), july_access)
-        self.assertFalse(student.has_operational_booking_access_for(date(2026, 9, 1)))
+        self.assertTrue(student.has_operational_booking_access_for(date(2026, 7, 1)))
+        self.assertTrue(student.has_operational_booking_access_for(date(2026, 9, 1)))
 
 class SchedulingUseCaseTests(TestCase):
     def setUp(self):
@@ -312,7 +309,6 @@ class SchedulingUseCaseTests(TestCase):
         self.student.is_active = False
         self.student.save(update_fields=['is_active', 'updated_at'])
 
-        self.assertIsNone(self.student.get_operational_monthly_access_for(self.today))
         self.assertFalse(self.student.has_operational_booking_access_for(self.today))
         self.assertEqual(access.status, MonthlyAccessStatusType.ACTIVE)
 
@@ -777,7 +773,7 @@ class SchedulingUseCaseTests(TestCase):
         self.assertEqual(booking.cancellation_reason, BookingCancellationReason.GLOBAL_DEACTIVATION)
 
     def test_toggle_student_monthly_access_wraps_explicit_transitions(self):
-        result = toggle_student_monthly_access(student=self.student, actor=self.staff_user, record_audit=True)
+        result = toggle_student_monthly_access(student=self.student, actor=self.staff_user, record_audit=True, activate=True)
 
         self.assertTrue(result.activated)
         self.assertEqual(result.access.status, MonthlyAccessStatusType.ACTIVE)

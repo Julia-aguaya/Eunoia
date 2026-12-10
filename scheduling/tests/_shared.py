@@ -19,17 +19,14 @@ from django.utils import timezone
 from scheduling.admin import (
     BookingAdminForm,
     HolidayClosureAdmin,
-    MonthlyAccessStatusAdmin,
     RecoveryCreditAdmin,
     RecoveryCreditAdminForm,
     UserAdmin,
     UserChangeAdminForm,
     UserCreationAdminForm,
-    activate_access_by_payment,
     apply_holiday_closures,
     expire_overdue_recovery_credits,
     reset_temporary_passwords,
-    suspend_operational_access,
 )
 from scheduling.application.onboarding import (
     create_student_onboarding,

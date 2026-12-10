@@ -5,7 +5,7 @@ from django.contrib.auth.base_user import BaseUserManager
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import Q
 from django.utils import timezone
 
 
@@ -378,14 +378,6 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
     def session_matches_effective_monthly_plan(self, session):
         return self.get_effective_monthly_plan_slot_for_session(session) is not None
 
-    def get_operational_monthly_access_for(self, target_date):
-        if not self.is_active:
-            return None
-
-        return self.monthly_access_statuses.filter(
-            month__lte=normalize_month_start(target_date),
-        ).order_by('-month').first()
-
     def set_initial_password(self, raw_password, *, require_password_change=True):
         self.set_password(raw_password)
         self.must_change_password = require_password_change
@@ -396,10 +388,7 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
         return self.set_initial_password(raw_password, require_password_change=True)
 
     def has_operational_booking_access_for(self, target_date):
-        access = self.get_operational_monthly_access_for(target_date)
-        if access is None:
-            return False
-        return access.grants_operational_booking_access()
+        return self.is_active
 
     def save(self, *args, **kwargs):
         if self.must_change_password and self.temporary_password_set_at is None:
@@ -1355,9 +1344,6 @@ class Booking(TimeStampedModel):
         elif self.used_recovery_credit_id is None and session.section_id not in {section.id for section in effective_sections}:
             add_error('student', 'Student can only reserve sessions in their assigned activities.')
 
-        if not student.has_operational_booking_access_for(session.date):
-            add_error('student', 'Student must have active monthly operational access for this session month.')
-
         if session.status in {SessionStatus.CANCELLED, SessionStatus.HOLIDAY_CLOSED}:
             add_error('session', 'This session is closed and cannot be booked.')
 
@@ -1562,18 +1548,7 @@ class Booking(TimeStampedModel):
             return recovery_credit
 
 
-class MonthlyAccessStatusQuerySet(models.QuerySet):
-    def effective_for(self, target_date):
-        latest_month = self.model.objects.filter(
-            student_id=OuterRef('student_id'),
-            month__lte=normalize_month_start(target_date),
-        ).order_by('-month').values('month')[:1]
-        return self.filter(month=Subquery(latest_month))
-
-
 class MonthlyAccessStatus(TimeStampedModel):
-    objects = MonthlyAccessStatusQuerySet.as_manager()
-
     STATUS_TRANSITIONS = {
         MonthlyAccessStatusType.PENDING_PAYMENT: frozenset({
             MonthlyAccessStatusType.ACTIVE,

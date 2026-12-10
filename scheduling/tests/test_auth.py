@@ -226,7 +226,7 @@ class AuthenticationFlowTests(TestCase):
         self.assertEqual(post_response.status_code, 302)
         self.assertEqual(post_response.url, reverse('dashboard'))
 
-    def test_student_can_create_own_account_with_activity_and_pending_access(self):
+    def test_student_can_create_own_active_account_with_activity(self):
         response = self.client.post(
             reverse('register'),
             {
@@ -242,15 +242,14 @@ class AuthenticationFlowTests(TestCase):
         )
 
         user = User.objects.get(email='meli-self-signup@example.com')
-        access = user.get_monthly_access_for(self.today)
         self.assertEqual(response.status_code, 200)
         self.assertTrue(user.check_password('RegistroSeguro2026!'))
         self.assertFalse(user.must_change_password)
         self.assertEqual(user.primary_section, self.section)
-        self.assertIsNotNone(access)
-        self.assertEqual(access.status, MonthlyAccessStatusType.PENDING_PAYMENT)
-        self.assertFalse(access.booking_enabled)
-        self.assertContains(response, 'Tu cuenta quedó creada.')
+        self.assertTrue(user.has_operational_booking_access_for(self.today))
+        self.assertIsNone(user.get_monthly_access_for(self.today))
+        self.assertContains(response, 'Tu cuenta está activa')
+
 
     def test_register_rejects_duplicate_email(self):
         self.create_student(
@@ -669,8 +668,8 @@ class AuthenticationFlowTests(TestCase):
         self.client.force_login(staff_user)
 
         response = self.client.post(
-            reverse('admin-mark-student-paid', args=[student.pk]),
-            {'next': '/agenda'},
+            reverse('admin-toggle-student-access', args=[student.pk]),
+            {'next': '/agenda', 'access_action': 'suspend'},
         )
 
         self.assertRedirects(response, reverse('admin-student-list'))
