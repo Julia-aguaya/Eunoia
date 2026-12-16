@@ -18,11 +18,13 @@ test('staff reactivates a suspended student and the student can use the portal',
   const suffix = projectSuffix(testInfo);
   const studentEmail = `e2e.suspendida-${suffix}@example.test`;
   await login(page, 'e2e.staff@example.test');
+  await page.getByRole('link', { name: 'Inactivas' }).click();
   await page.getByPlaceholder('Nombre, apellido o email').fill(studentEmail);
   await page.getByRole('button', { name: 'Buscar' }).click();
-  await expect(page.getByText('Bloqueado', { exact: true })).toBeVisible();
+  await expect(page.getByText('Inactiva', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Reactivar acceso' }).click();
-  await expect(page.getByText('Activo', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Todas (activas)' }).click();
+  await expect(page.getByText('Activa', { exact: true })).toBeVisible();
 
   await page.context().clearCookies();
   await login(page, studentEmail);

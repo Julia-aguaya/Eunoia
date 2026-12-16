@@ -41,6 +41,36 @@ def has_global_deactivation_history(*, session, historical_bookings_by_session_i
     )
 
 
+def can_rebook_after_global_reactivation(*, session, student, historical_bookings_by_session_id):
+    """Allow only an explicit reactivation to replace its own safe cancellations.
+
+    The original rows remain cancelled as audit history. Callers must still
+    validate the current plan, session state, and capacity before creating the
+    replacement booking.
+    """
+    historical_bookings = historical_bookings_by_session_id.get(session.id, [])
+    if not historical_bookings or not has_global_deactivation_history(
+        session=session,
+        historical_bookings_by_session_id=historical_bookings_by_session_id,
+    ):
+        return False
+
+    for booking in historical_bookings:
+        if (
+            booking.status != BookingStatus.CANCELLED
+            or booking.source != BookingSource.FIXED_SLOT
+            or booking.cancellation_reason != BookingCancellationReason.GLOBAL_DEACTIVATION
+            or booking.cancellation_generates_recovery
+            or booking.used_recovery_credit_id is not None
+            or booking.moved_from_booking_id is not None
+            or booking.moved_to_session_id is not None
+            or booking.cancelled_by_id == student.pk
+        ):
+            return False
+
+    return True
+
+
 def can_recreate_fixed_booking_over_history(*, session, student, historical_bookings_by_session_id):
     historical_bookings = historical_bookings_by_session_id.get(session.id, [])
     if not historical_bookings:

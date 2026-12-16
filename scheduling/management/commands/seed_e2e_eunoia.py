@@ -57,7 +57,7 @@ class Command(BaseCommand):
             )
             user.primary_section = sections[section_code]
             user.set_password(password)
-            user.is_active = True
+            user.is_active = not suspended
             user.must_change_password = False
             user.save()
             MonthlyAccessStatus.objects.update_or_create(

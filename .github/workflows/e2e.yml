@@ -8,7 +8,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   e2e:
-    runs-on: ubuntu-latest
+    # Playwright 1.58 supports Ubuntu through 24.04; ubuntu-latest currently
+    # resolves to 26.04 and prevents its browser dependencies from installing.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from .fixed_booking_history import (
+    can_rebook_after_global_reactivation,
     can_recreate_fixed_booking_over_history,
     has_global_deactivation_history,
     has_student_cancelled_fixed_booking,
@@ -16,7 +17,7 @@ class FixedBookingHistoryDecision:
     detail: str
 
 
-def decide_fixed_booking_history(*, session, student, bookings):
+def decide_fixed_booking_history(*, session, student, bookings, allow_global_deactivation_rebooking=False):
     """Classify history without changing it.
 
     Only cancelled fixed-slot history with no recovery, move, student
@@ -28,6 +29,15 @@ def decide_fixed_booking_history(*, session, student, bookings):
 
     history = {session.id: bookings}
     if has_global_deactivation_history(session=session, historical_bookings_by_session_id=history):
+        if allow_global_deactivation_rebooking and can_rebook_after_global_reactivation(
+            session=session,
+            student=student,
+            historical_bookings_by_session_id=history,
+        ):
+            return FixedBookingHistoryDecision(
+                'REBOOK_AFTER_GLOBAL_REACTIVATION',
+                'Reactivacion explicita: se crea una nueva reserva fija conservando el historial.',
+            )
         return FixedBookingHistoryDecision(
             'RESPECT_GLOBAL_DEACTIVATION',
             'Baja global registrada; requiere una accion explicita posterior.',
