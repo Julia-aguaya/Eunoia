@@ -1502,11 +1502,14 @@ class Booking(TimeStampedModel):
         with transaction.atomic():
             booking = (
                 Booking.objects.select_for_update()
+                .select_related('session')
                 .get(pk=self.pk)
             )
 
             if not booking.is_active_reservation():
                 raise ValidationError('Only active bookings can be cancelled.')
+            if booking.session.status != SessionStatus.SCHEDULED:
+                raise ValidationError('Bookings for cancelled or closed sessions cannot be cancelled.')
 
             cancellation_time = when or timezone.now()
             remaining = booking.remaining_time_until_start(when=cancellation_time)

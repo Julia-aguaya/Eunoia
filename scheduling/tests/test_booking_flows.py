@@ -2,7 +2,7 @@ from datetime import datetime
 from unittest.mock import patch
 
 from scheduling.fixed_booking_repair import repair_expected_fixed_bookings
-from scheduling.use_cases import generate_class_sessions
+from scheduling.use_cases import cancel_class_session, generate_class_sessions
 
 from ._shared import *
 
@@ -2062,6 +2062,32 @@ class BookingCancellationAndRecoveryTests(TestCase):
         self.assertEqual(recovery_credit.status, RecoveryCreditStatus.AVAILABLE)
         self.assertEqual(recovery_credit.origin_session, session)
         self.assertEqual(recovery_credit.expires_at, recovery_credit.calculate_expiration_date(reference_date=session.date))
+
+    def test_student_cannot_cancel_booking_after_staff_cancels_its_session(self):
+        start_at = timezone.now() + timedelta(days=2)
+        session = self.create_session(section=self.section, start_at=start_at)
+        self.grant_access(self.student, session.date)
+        booking = Booking.objects.create_booking(session=session, student=self.student)
+
+        cancel_class_session(
+            session_id=session.pk,
+            actor=self.admin_user,
+            when=start_at - timedelta(hours=3),
+        )
+
+        with self.assertRaisesMessage(ValidationError, 'cancelled or closed sessions cannot be cancelled'):
+            booking.cancel_by_student(actor=self.student, when=start_at - timedelta(hours=2, minutes=30))
+
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, BookingStatus.BOOKED)
+        self.assertEqual(
+            RecoveryCredit.objects.filter(student=self.student, origin_session=session).count(),
+            1,
+        )
+        self.assertEqual(
+            RecoveryCredit.objects.get(student=self.student, origin_session=session).source,
+            RecoveryCreditSource.SESSION_CANCELLATION,
+        )
 
     def test_late_cancellation_frees_the_spot_without_recovery(self):
         start_at = timezone.make_aware(datetime(2026, 12, 11, 9, 0))
