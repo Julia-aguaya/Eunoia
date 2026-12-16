@@ -989,6 +989,7 @@ def _reconcile_fixed_plan_bookings(
     backfill_missing_plans=True,
     backfill_end_date=None,
     allow_new_booking_over_history=False,
+    allow_global_deactivation_rebooking=False,
     only_not_started=False,
 ):
     if not user.is_active or end_date < start_date:
@@ -1084,7 +1085,29 @@ def _reconcile_fixed_plan_bookings(
                         session=session,
                         student=user,
                         bookings=history,
+                        allow_global_deactivation_rebooking=allow_global_deactivation_rebooking,
                     )
+                    if decision.action == 'REBOOK_AFTER_GLOBAL_REACTIVATION':
+                        try:
+                            Booking.objects.create_booking(
+                                session=session,
+                                student=user,
+                                allow_fixed_plan_history=True,
+                            )
+                        except ValidationError as exc:
+                            conflicts.append(
+                                {
+                                    'session_id': session.id,
+                                    'section_name': session.section.name,
+                                    'date': session.date,
+                                    'start_time': session.start_time,
+                                    'messages': _collect_validation_error_messages(exc),
+                                }
+                            )
+                            continue
+                        existing_bookings_by_session_id.add(session.id)
+                        created_count += 1
+                        continue
                     if decision.action in {'RESPECT_GLOBAL_DEACTIVATION', 'RESPECT_CANCELLED', 'HISTORY_PRESENT'}:
                         continue
                     if restore_recreatable_fixed_booking(
@@ -3040,6 +3063,7 @@ def admin_toggle_student_access_view(request, student_id):
             start_date=today,
             end_date=_resolve_student_portal_sync_end(reference_date=today),
             backfill_missing_plans=False,
+            allow_global_deactivation_rebooking=True,
             only_not_started=True,
         )
         messages.success(request, f'Se activo el acceso operativo de {student.get_full_name() or student.email}.')

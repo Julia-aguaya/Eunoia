@@ -118,6 +118,69 @@ class MaintainFixedBookingHorizonCommandTests(TestCase):
         self.assertIn('date=2026-08-11 section=cadillac time=09:00 booked=4 capacity=4', out.getvalue())
 
 
+class RestoreReactivatedFixedBookingsCommandTests(TestCase):
+    def setUp(self):
+        self.section = Section.objects.get(code='cadillac')
+        self.today = timezone.localdate()
+        self.student = User.objects.create_user(
+            email='restore-fixed@example.com', password='StudentPass2026!',
+            first_name='Ada', last_name='Restore', primary_section=self.section,
+        )
+        MonthlyAccessStatus.objects.create(
+            student=self.student,
+            month=normalize_month_start(self.today),
+            status=MonthlyAccessStatusType.ACTIVE,
+            booking_enabled=True,
+        )
+        self.session = ClassSession.objects.create(
+            section=self.section,
+            date=self.today + timedelta(days=5),
+            start_time=time(9),
+            end_time=time(10),
+            capacity=4,
+            status=SessionStatus.SCHEDULED,
+        )
+        slot = WeeklyClassSlot.objects.create(
+            section=self.section,
+            weekday=self.session.date.isoweekday(),
+            start_time=self.session.start_time,
+            end_time=self.session.end_time,
+        )
+        plan = StudentMonthlyPlan.objects.create(
+            student=self.student,
+            month=normalize_month_start(self.session.date),
+            section=self.section,
+        )
+        plan.assign_weekly_slots([slot])
+        self.original_booking = Booking.objects.create_booking(session=self.session, student=self.student)
+        suspend_student_monthly_access(student=self.student, synchronize_global_auth=True)
+        activate_student_monthly_access(student=self.student, synchronize_global_auth=True)
+        self.original_booking.refresh_from_db()
+
+    def test_dry_run_then_apply_creates_replacement_and_preserves_history(self):
+        self.assertEqual(self.original_booking.status, BookingStatus.CANCELLED)
+        self.assertEqual(self.original_booking.cancellation_reason, BookingCancellationReason.GLOBAL_DEACTIVATION)
+        out = StringIO()
+
+        call_command('restore_reactivated_fixed_bookings', '--booking-id', str(self.original_booking.pk), stdout=out)
+
+        self.assertIn('action=WOULD_CREATE', out.getvalue())
+        self.assertFalse(Booking.objects.filter(session=self.session, status=BookingStatus.BOOKED).exists())
+
+        call_command(
+            'restore_reactivated_fixed_bookings', '--booking-id', str(self.original_booking.pk), '--apply', stdout=out,
+        )
+
+        replacement = Booking.objects.get(session=self.session, student=self.student, status=BookingStatus.BOOKED)
+        self.assertNotEqual(replacement.pk, self.original_booking.pk)
+        self.original_booking.refresh_from_db()
+        self.assertEqual(self.original_booking.status, BookingStatus.CANCELLED)
+        self.assertEqual(self.original_booking.cancellation_reason, BookingCancellationReason.GLOBAL_DEACTIVATION)
+        audit = AuditLog.objects.get(entity_type='Booking', entity_id=replacement.pk, action=AuditAction.CREATE)
+        self.assertEqual(audit.payload['historical_booking_id'], self.original_booking.pk)
+        self.assertIn('action=CREATED', out.getvalue())
+
+
 class AuditInactiveMonthlyPlansCommandTests(TestCase):
     def setUp(self):
         self.section = Section.objects.get(code='cadillac')

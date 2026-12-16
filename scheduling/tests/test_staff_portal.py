@@ -3948,6 +3948,42 @@ class AdminPortalViewTests(TestCase):
         self.assertContains(response, 'Suspender acceso')
         self.assertNotContains(response, 'Registrar pago del mes')
 
+    def test_staff_reactivation_rebooks_safe_global_deactivation_history(self):
+        session = self.other_upcoming_session
+        slot = WeeklyClassSlot.objects.create(
+            section=session.section,
+            weekday=session.date.isoweekday(),
+            start_time=session.start_time,
+            end_time=session.end_time,
+        )
+        plan = StudentMonthlyPlan.objects.create(
+            student=self.pending_student,
+            month=normalize_month_start(session.date),
+            section=session.section,
+        )
+        plan.assign_weekly_slots([slot])
+        original_booking = Booking.objects.create_booking(session=session, student=self.pending_student)
+        toggle_url = reverse('admin-toggle-student-access', args=[self.pending_student.pk])
+        self.client.force_login(self.staff_user)
+
+        self.client.post(toggle_url, {'access_action': 'suspend'})
+        original_booking.refresh_from_db()
+        self.assertEqual(original_booking.status, BookingStatus.CANCELLED)
+        self.assertEqual(original_booking.cancellation_reason, BookingCancellationReason.GLOBAL_DEACTIVATION)
+
+        self.client.post(toggle_url, {'access_action': 'activate'})
+
+        original_booking.refresh_from_db()
+        replacement = Booking.objects.get(
+            student=self.pending_student,
+            session=session,
+            status=BookingStatus.BOOKED,
+        )
+        self.assertNotEqual(replacement.pk, original_booking.pk)
+        self.assertEqual(replacement.source, BookingSource.FIXED_SLOT)
+        self.assertEqual(original_booking.status, BookingStatus.CANCELLED)
+        self.assertEqual(original_booking.cancellation_reason, BookingCancellationReason.GLOBAL_DEACTIVATION)
+
     def test_admin_class_agenda_requires_login(self):
         response = self.client.get(reverse('admin-class-agenda'))
 
